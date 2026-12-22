@@ -490,14 +490,7 @@ rdrandinf <- function(Y,R,
 
     if(quietly==FALSE) cat('Randomization-based test complete. \n')
 
-    if (statistic == 'all'){
-      p.value1 <- mean(abs(stats.distr[,1]) >= abs(obs.stat[1]),na.rm=TRUE)
-      p.value2 <- mean(abs(stats.distr[,2]) >= abs(obs.stat[2]),na.rm=TRUE)
-      p.value3 <- mean(abs(stats.distr[,3]) >= abs(obs.stat[3]),na.rm=TRUE)
-      p.value <- c(p.value1,p.value2,p.value3)
-    } else{
-      p.value <- mean(abs(stats.distr) >= abs(obs.stat),na.rm=TRUE)
-    }
+    p.value <- rdlocrand_randomization_pvalue(stats.distr,obs.stat)
   } else {
     p.value <- NA
   }
@@ -557,7 +550,7 @@ rdrandinf <- function(Y,R,
   if (!is.null(interfci)){
     p.low <- interfci/2
     p.high <- 1-interfci/2
-    qq <- quantile(stats.distr,probs=c(p.low,p.high))
+    qq <- quantile(stats.distr,probs=c(p.low,p.high),na.rm=TRUE)
     interf.ci <- c(obs.stat-as.numeric(qq[2]),obs.stat-as.numeric(qq[1]))
   }
 

@@ -10,7 +10,7 @@ from numpy.testing import assert_allclose
 from scipy.stats import ks_2samp, norm
 
 from rdlocrand import rdrandinf, rdwinselect
-from rdlocrand.rdlocrand_fun import ksmirnov_statistic
+from rdlocrand.rdlocrand_fun import ksmirnov_statistic, rdlocrand_randomization_pvalue
 
 
 def quiet(func, *args, **kwargs):
@@ -40,6 +40,42 @@ class NumericalRegression(unittest.TestCase):
         expected = np.column_stack((3*np.arange(1, 4), 2*np.arange(1, 4),
                                     -np.arange(1, 4), np.arange(3)+.5))
         assert_allclose(np.asarray(out['results'])[:, 3:7], expected)
+
+    def test_randomization_ties(self):
+        # Rescaling the outcome cannot change a randomization p-value. In integer
+        # units the sums are exact, which gives the reference value.
+        r = np.r_[-np.arange(1, 9), np.arange(8)].astype(float)
+        d = (r >= 0).astype(int)
+        for seed in range(10):
+            y = np.random.default_rng(seed).integers(1, 8, 16)
+            np.random.seed(666)
+            gap = []
+            for _ in range(300):
+                ds = np.random.choice(d, size=len(d), replace=False)
+                gap.append(abs(y[ds == 1].sum()-y[ds == 0].sum()))
+            expected = np.mean(np.asarray(gap) >= abs(y[d == 1].sum()-y[d == 0].sum()))
+            out = quiet(rdrandinf, y/10, r, wl=-8, wr=7, reps=300, seed=666)
+            assert_allclose(out['p.value'], expected)
+
+    def test_extreme_draw(self):
+        # One extreme draw must not inflate the tolerance: 51 of 100 are >= 50.
+        draws = np.r_[np.arange(1, 100), 1e32]
+        assert_allclose(rdlocrand_randomization_pvalue(draws, 50), .51)
+
+    def test_degenerate_bernoulli_draws(self):
+        # Draws with no treated or no controls are ignored for every statistic.
+        r = np.arange(-4, 4).astype(float)
+        y = np.random.default_rng(1).normal(size=8)
+        np.random.seed(666)
+        draws = [np.random.uniform(0, 1, 8) <= .5 for _ in range(2000)]
+        gap = [abs(y[d].mean()-y[~d].mean()) for d in draws if 0 < d.sum() < 8]
+        expected = np.mean(np.asarray(gap) >= abs(y[4:].mean()-y[:4].mean())-1e-12)
+        opts = dict(wl=-4, wr=3, bernoulli=np.repeat(.5, 8), reps=2000, seed=666)
+        single = quiet(rdrandinf, y, r, statistic='diffmeans', interfci=.1, **opts)
+        together = quiet(rdrandinf, y, r, statistic='all', **opts)
+        assert_allclose(single['p.value'], expected)
+        assert_allclose(together['p.value'][0], expected)
+        self.assertTrue(np.all(np.isfinite(single['interf.ci'])))
 
     def test_ks_ties(self):
         rng = np.random.default_rng(41)

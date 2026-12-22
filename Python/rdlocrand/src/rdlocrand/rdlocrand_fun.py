@@ -101,6 +101,27 @@ def ranksum_statistic(x, y):
 # rdrandinf observed statistics and asymptotic p-values
 #################################################################
 
+def rdlocrand_randomization_pvalue(draws, observed):
+    """Share of simulated statistics at least as extreme as the observed one, by column.
+
+    Two assignments with the same statistic can differ in the last bits, because
+    the sums are accumulated in a different order. The tolerance keeps those ties
+    tied. It is scaled by the upper quartile, so that a few extreme draws cannot
+    inflate it. Undefined simulated statistics (no treated or no controls) are
+    ignored.
+    """
+    observed = np.abs(np.atleast_1d(np.asarray(observed, dtype=float))).ravel()
+    draws = np.abs(np.asarray(draws, dtype=float)).reshape(-1, len(observed))
+    pvalue = np.full(len(observed), np.nan)
+    for k in range(len(observed)):
+        valid = draws[~np.isnan(draws[:, k]), k]
+        if np.isnan(observed[k]) or len(valid) == 0:
+            continue
+        tolerance = np.sqrt(np.finfo(float).eps) * np.quantile(valid, 0.75)
+        pvalue[k] = np.mean(valid >= observed[k] - tolerance)
+    return pvalue
+
+
 def rdrandinf_model(Y, D, statistic, pvalue=False, kweights=None, endogtr=None, delta=None):
     
     try: n = len(D)
@@ -255,7 +276,7 @@ def rdrandinf_bernoulli_ranksum_pvalue(Y, R, prob, reps, nulltau=0, seed=666):
         if (np.mean(D_sample) != 1) and (np.mean(D_sample) != 0):
             stats_distr[i] = statistic_from_assignment(D_sample)
 
-    return np.nanmean(np.abs(stats_distr) >= np.abs(obs_stat))
+    return rdlocrand_randomization_pvalue(stats_distr, obs_stat)[0]
 
 #################################################################
 # Hotelling's T2 statistic

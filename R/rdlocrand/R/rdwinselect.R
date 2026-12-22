@@ -497,7 +497,7 @@ rdwinselect <- function(R, X,
               obs.stat.sample <- as.numeric(aux.sample$statistic)
               stat.distr[i] <- obs.stat.sample
             }
-            p.value <- mean(abs(stat.distr) >= abs(obs.stat))
+            p.value <- rdlocrand_randomization_pvalue(stat.distr,obs.stat)
           } else {
             p.value <- as.numeric(aux$p.value)
           }
@@ -516,7 +516,7 @@ rdwinselect <- function(R, X,
               obs.stat.sample <- as.numeric(aux.sample$statistic)
               stat.distr[i,] <- obs.stat.sample
             }
-            p.value <- rowMeans(t(abs(stat.distr)) >= abs(obs.stat))
+            p.value <- rdlocrand_randomization_pvalue(stat.distr,obs.stat)
           } else {
             if (p==0){
               p.value <- as.numeric(aux$p.value)

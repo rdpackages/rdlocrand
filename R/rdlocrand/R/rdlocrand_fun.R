@@ -75,6 +75,24 @@ ksmirnov.statistic <- function(x,y){
   max(abs(cumsum(w[ord])[ends]))
 }
 
+# Share of simulated statistics at least as extreme as the observed one, by column.
+# Two assignments with the same statistic can differ in the last bits, because the
+# sums are accumulated in a different order. The tolerance keeps those ties tied.
+# It is scaled by the upper quartile, so that a few extreme draws cannot inflate it.
+# Undefined simulated statistics (no treated or no controls) are ignored.
+rdlocrand_randomization_pvalue <- function(draws,observed){
+  draws <- abs(as.matrix(draws))
+  observed <- abs(as.numeric(observed))
+  pvalue <- rep(NaN,length(observed))
+  for (k in seq_along(observed)){
+    valid <- draws[!is.na(draws[,k]),k]
+    if (is.na(observed[k]) || length(valid)==0) next
+    tolerance <- sqrt(.Machine$double.eps)*quantile(valid,probs=.75,names=FALSE)
+    pvalue[k] <- mean(valid >= observed[k]-tolerance)
+  }
+  pvalue
+}
+
 rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NULL){
 
   n <- length(D)
@@ -262,7 +280,7 @@ rdrandinf.bernoulli.ranksum.pvalue <- function(Y,R,prob,reps,nulltau=0,seed=666)
     }
   }
 
-  mean(abs(stats.distr) >= abs(obs.stat),na.rm=TRUE)
+  rdlocrand_randomization_pvalue(stats.distr,obs.stat)
 }
 
 
