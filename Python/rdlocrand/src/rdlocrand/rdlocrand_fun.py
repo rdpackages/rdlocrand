@@ -93,7 +93,10 @@ def ranksum_statistic(x, y):
     ranks = rankdata(np.concatenate((x, y)))
     t_stat = np.sum(ranks[:n0])
     expected = n0 * (n + 1) / 2
-    variance = n0 * n1 * (n + 1) / 12
+    # The variance of the midranks accounts for ties, as in R and Stata.
+    variance = n0 * n1 * np.var(ranks, ddof=1) / n
+    if variance == 0:
+        return 0.0
     return (t_stat - expected) / np.sqrt(variance)
 
 
@@ -201,7 +204,7 @@ def rdrandinf_model(Y, D, statistic, pvalue=False, kweights=None, endogtr=None, 
     elif statistic == 'ar':
         stat = np.mean(Y[D == 1], axis=0) - np.mean(Y[D == 0], axis=0)
         if pvalue:
-            se = np.sqrt(np.var(Y[D == 1], axis=0) / n1 + np.var(Y[D == 0], axis=0) / n0)
+            se = np.sqrt(np.var(Y[D == 1], axis=0, ddof=1) / n1 + np.var(Y[D == 0], axis=0, ddof=1) / n0)
             t_stat = stat / se
             asy_pval = 2 * norm.cdf(-np.abs(t_stat))
             if delta is not None:

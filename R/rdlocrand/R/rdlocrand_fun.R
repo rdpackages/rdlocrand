@@ -163,13 +163,14 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
     } else {
       stat2 <- ksmirnov.statistic(Y[D==0],Y[D==1])
     }
-    Tstat <- sum(rank(Y)[D==0])
-    ri <- seq(1,n)
+    # The variance uses the midranks, as in statistic=='ranksum', so ties are counted.
+    ri <- rank(Y[,1])
+    Tstat <- sum(ri[D==0])
     s2 <- var(ri)
     ETstat <- n0*(n+1)/2
     VTstat <- n0*n1*s2/n
     se3 <- sqrt(VTstat)
-    stat3 <- (Tstat-ETstat)/se3
+    stat3 <- if (se3>0) (Tstat-ETstat)/se3 else 0
     stat <- c(stat1,stat2,stat3)
     if (pvalue==TRUE){
       se1 <- sqrt(var(Y[D==1])/n1+var(Y[D==0])/n0)
