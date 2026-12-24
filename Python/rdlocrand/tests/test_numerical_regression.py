@@ -10,7 +10,9 @@ from numpy.testing import assert_allclose
 from scipy.stats import ks_2samp, mannwhitneyu, norm, ttest_ind
 
 from rdlocrand import rdrandinf, rdwinselect
-from rdlocrand.rdlocrand_fun import ksmirnov_statistic, rdlocrand_randomization_pvalue
+from rdlocrand.rdlocrand_fun import (
+    ksmirnov_statistic, rdlocrand_randomization_pvalue, rdrandinf_bernoulli_ranksum_pvalue,
+)
 
 
 def quiet(func, *args, **kwargs):
@@ -74,10 +76,10 @@ class NumericalRegression(unittest.TestCase):
         d = (r >= 0).astype(int)
         for seed in range(10):
             y = np.random.default_rng(seed).integers(1, 8, 16)
-            np.random.seed(666)
+            rng = np.random.RandomState(666)
             gap = []
             for _ in range(300):
-                ds = np.random.choice(d, size=len(d), replace=False)
+                ds = rng.choice(d, size=len(d), replace=False)
                 gap.append(abs(y[ds == 1].sum()-y[ds == 0].sum()))
             expected = np.mean(np.asarray(gap) >= abs(y[d == 1].sum()-y[d == 0].sum()))
             out = quiet(rdrandinf, y/10, r, wl=-8, wr=7, reps=300, seed=666)
@@ -92,8 +94,8 @@ class NumericalRegression(unittest.TestCase):
         # Draws with no treated or no controls are ignored for every statistic.
         r = np.arange(-4, 4).astype(float)
         y = np.random.default_rng(1).normal(size=8)
-        np.random.seed(666)
-        draws = [np.random.uniform(0, 1, 8) <= .5 for _ in range(2000)]
+        rng = np.random.RandomState(666)
+        draws = [rng.uniform(0, 1, 8) <= .5 for _ in range(2000)]
         gap = [abs(y[d].mean()-y[~d].mean()) for d in draws if 0 < d.sum() < 8]
         expected = np.mean(np.asarray(gap) >= abs(y[4:].mean()-y[:4].mean())-1e-12)
         opts = dict(wl=-4, wr=3, bernoulli=np.repeat(.5, 8), reps=2000, seed=666)
@@ -101,7 +103,38 @@ class NumericalRegression(unittest.TestCase):
         together = quiet(rdrandinf, y, r, statistic='all', **opts)
         assert_allclose(single['p.value'], expected)
         assert_allclose(together['p.value'][0], expected)
-        self.assertTrue(np.all(np.isfinite(single['interf.ci'])))
+        diffs = [y[d].mean()-y[~d].mean() for d in draws if 0 < d.sum() < 8]
+        assert_allclose(single['interf.ci'], y[4:].mean()-y[:4].mean()-np.quantile(diffs, [.95, .05]))
+
+    def test_capped_permutations(self):
+        # There are only 20 distinct assignments. Unused slots must never be read.
+        r = np.arange(-3., 3.)
+        for stat in ('diffmeans', 'all'):
+            opts = dict(wl=-3, wr=2, statistic=stat, seed=666)
+            if stat == 'diffmeans':
+                opts['interfci'] = .1
+            capped = quiet(rdrandinf, r, r, reps=20, **opts)
+            extra = quiet(rdrandinf, r, r, reps=1000, **opts)
+            assert_allclose(extra['p.value'], capped['p.value'])
+            if stat == 'diffmeans':
+                assert_allclose(extra['p.value'], .15)
+                assert_allclose(extra['interf.ci'], capped['interf.ci'])
+
+    def test_bernoulli_special_cases(self):
+        r = np.arange(-4., 4.)
+        opts = dict(wl=-4, wr=3, reps=100, seed=666)
+        zero = quiet(rdrandinf, r, r, bernoulli=np.zeros(8), interfci=.1, **opts)
+        self.assertTrue(np.isnan(zero['p.value']))
+        self.assertTrue(np.isnan(zero['interf.ci']).all())
+        prob = np.full(8, .5)
+        for y in (np.ones(8), np.floor(r/2)):
+            direct = quiet(rdrandinf, y, r, bernoulli=prob, statistic='ranksum', **opts)
+            fast = rdrandinf_bernoulli_ranksum_pvalue(y, r, prob, 100, seed=666)
+            assert_allclose(fast, direct['p.value'])
+        # At a zero null, Bernoulli AR uses the same statistic as a sharp test.
+        sharp = quiet(rdrandinf, r, r, bernoulli=prob, **opts)
+        ar = quiet(rdrandinf, r, r, bernoulli=prob, fuzzy=[(r >= 0).astype(float), 'ar'], **opts)
+        assert_allclose(ar['p.value'], sharp['p.value'])
 
     def test_ks_ties(self):
         rng = np.random.default_rng(41)

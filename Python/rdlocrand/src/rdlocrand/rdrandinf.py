@@ -489,35 +489,29 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     # Randomization-based inference
     ###############################################################################
 
-    if statistic == 'all': stats_distr = np.empty((reps, 3))
-    else: stats_distr  = np.empty((reps, 1))
-    
-    if not quietly and p == 0 and fuzzy_stat != 'wald':
-        print('')
-        print('Running randomization-based test...')
-    
     if p == 0 and fuzzy_stat != 'wald':
+        if not quietly:
+            print('\nRunning randomization-based test...')
+
+        # Allocate only the draws that will be generated, including in small windows.
         if bernoulli is None:
             max_reps = comb(n_w, n1_w)
-            reps = int(min(reps, max_reps))
-            if max_reps < reps:
-                print(f'Chosen no. of reps > total no. of permutations.\nreps set to {reps}.')
-            
-            for i in range(reps):
-                D_sample = np.random.choice(Dw, size = len(Dw), replace=False)
-                if fuzzy is None:
-                    obs_stat_sample = rdrandinf_model(Y_adj_null, D_sample, statistic, kweights=kweights, delta=delta)['statistic']
-                else:
-                    obs_stat_sample = rdrandinf_model(Y_adj_null, D_sample, statistic=fuzzy_stat, endogtr=Tw, kweights=kweights, delta=delta)['statistic']
-                stats_distr[i,:] = obs_stat_sample
-        else:
-            for i in range(reps):
+            if reps > max_reps:
+                reps = int(max_reps)
+                if not quietly:
+                    print(f'Chosen no. of reps > total no. of permutations.\nreps set to {reps}.')
+        stats_distr = np.full((reps, 3 if statistic == 'all' else 1), np.nan)
+        draw_stat = statistic if fuzzy is None else fuzzy_stat
+        for i in range(reps):
+            if bernoulli is None:
+                D_sample = np.random.choice(Dw, size=n_w, replace=False)
+            else:
                 D_sample = np.random.uniform(0, 1, n_w) <= Bew
-                if (np.mean(D_sample) == 1) or (np.mean(D_sample) == 0):
-                    stats_distr[i] = np.nan # ignore cases where bernoulli assignment mechanism gives no treated or no controls
-                else:
-                    obs_stat_sample = rdrandinf_model(Y_adj_null, D_sample, statistic, kweights=kweights, delta=delta)['statistic']
-                    stats_distr[i, :] = obs_stat_sample
+                if D_sample.all() or not D_sample.any():
+                    continue
+            stats_distr[i, :] = rdrandinf_model(
+                Y_adj_null, D_sample, draw_stat, kweights=kweights, delta=delta
+            )['statistic']
 
         if not quietly:
             print('Randomization-based test complete.')
@@ -573,7 +567,8 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     if interfci is not None:
         p_low = interfci / 2
         p_high = 1 - interfci / 2
-        qq = np.nanquantile(stats_distr, [p_low, p_high])
+        valid = stats_distr[np.isfinite(stats_distr)]
+        qq = np.quantile(valid, [p_low, p_high]) if valid.size else [np.nan, np.nan]
         interf_ci = np.array([float(np.asarray(obs_stat).reshape(-1)[0]) - qq[1], float(np.asarray(obs_stat).reshape(-1)[0]) - qq[0]])
 
     ###############################################################################

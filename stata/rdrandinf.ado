@@ -62,6 +62,7 @@ program define rdrandinf, rclass sortpreserve
 	tempfile permbase
 	
 	marksample touse, novarlist
+	if "`bernoulli'"!="" markout `touse' `bernoulli'
 
 		
 	tokenize `varlist'
@@ -559,9 +560,9 @@ program define rdrandinf, rclass sortpreserve
 		if "`statistic'"=="ranksum"|"`statistic'"=="all"{
 			ranksum `Y_adj_null', by(`tr')
 			if "`statistic'"=="all"{
-				local obs_stat3 = r(z)
+				local obs_stat3 = cond(r(Var_a)==0, 0, r(z))
 				if `p'==0 {
-					local asy_p3 = 2*normal(-abs(r(z)))
+					local asy_p3 = 2*normal(-abs(`obs_stat3'))
 					qui count if `tr'==1
 					local nt=r(N)
 					qui count if `tr'==0
@@ -576,9 +577,9 @@ program define rdrandinf, rclass sortpreserve
 				}
 			}
 			else {
-				local obs_stat = r(z)
+				local obs_stat = cond(r(Var_a)==0, 0, r(z))
 				if `p'==0 {
-					local asy_p = 2*normal(-abs(r(z)))
+					local asy_p = 2*normal(-abs(`obs_stat'))
 					qui count if `tr'==1
 					local nt=r(N)
 					qui count if `tr'==0
@@ -681,64 +682,45 @@ program define rdrandinf, rclass sortpreserve
 		
 		else {
 			local assimech "    bernoulli"
-			if "`statistic'"=="all"{
-				mata: B = J(`reps',3,.)
-				forv i=1/`reps'{
-					qui gen _treat = runiform()<=`bernoulli'
-					qui count if _treat==1 & _treat!=. & `Y_adj_null'!=.
-					local nt = r(N)
-					qui count if _treat==0 & _treat!=. & `Y_adj_null'!=.
-					local nc = r(N)
-					if `nt'>1 & `nc'>1{
-						qui rdrandinf_model `Y_adj_null' _treat, stat(`stat_permute') `kwrd_opt' `fuzzy_cond'
-						local beta1 = r(stat1)
-						mata: B[`i',1] = `beta1'
-						local beta2 = r(stat2)
-						mata: B[`i',2] = `beta2'
-						local beta3 = r(stat3)
-						mata: B[`i',3] = `beta3'
-					}
-					else {
-						mata: B[`i',1] = .
-						mata: B[`i',2] = .
-						mata: B[`i',3] = .
-					}
-					drop _treat
+			tempvar assign
+			tempname draws observed pv quantiles
+			local nstats = cond("`statistic'"=="all", 3, 1)
+			mata: `draws' = J(`reps', `nstats', .)
+			qui gen byte `assign' = .
+			forvalues i=1/`reps' {
+				qui replace `assign' = runiform() <= `bernoulli'
+				// A singleton group has a defined statistic. Empty groups do not.
+				qui summarize `assign' `kweights_opt', meanonly
+				if r(min)==r(max) continue
+				qui rdrandinf_model `Y_adj_null' `assign', stat(`stat_permute') `kwrd_opt' `fuzzy_cond'
+				if `nstats'==3 {
+					mata: `draws'[`i',.] = (st_numscalar("r(stat1)"), st_numscalar("r(stat2)"), st_numscalar("r(stat3)"))
 				}
-				
-				di as text "Randomization-based test complete."
-				
-				mata: st_numscalar("p1_mata",mean(abs(B[.,1]):>=abs(`obs_stat1')))
-				mata: st_numscalar("p2_mata",mean(abs(B[.,2]):>=abs(`obs_stat2')))
-				mata: st_numscalar("p3_mata",mean(abs(B[.,3]):>=abs(`obs_stat3')))
-				matrix aux1 = (scalar(p1_mata),scalar(p2_mata),scalar(p3_mata))
-				matrix aux2 = (`obs_stat1',`obs_stat2',`obs_stat3')
+				else {
+					mata: `draws'[`i',1] = st_numscalar("r(stat)")
+				}
+			}
 
+			if `nstats'==3 {
+				matrix `observed' = (`obs_stat1',`obs_stat2',`obs_stat3')
 			}
 			else {
-				mata: B = J(`reps',1,.)
-				forv i=1/`reps'{
-					qui gen _treat = runiform()<=`bernoulli'
-					qui count if _treat==1 & _treat!=. & `Y_adj_null'!=.
-					local nt = r(N)
-					qui count if _treat==0 & _treat!=. & `Y_adj_null'!=.
-					local nc = r(N)
-					if `nt'>1 & `nc'>1{
-						qui rdrandinf_model `Y_adj_null' _treat, stat(`stat_permute') `kwrd_opt' `fuzzy_cond'
-						local beta = r(stat)
-						mata: B[`i',1] = `beta'
-					}
-					else {
-						mata: B[`i',1] = .
-					}
-					drop _treat
-				}
-				
-				di as text "Randomization-based test complete."
-				
-				mata: st_numscalar("p1_mata",mean(abs(B[.,1]):>=abs(`obs_stat')))
-				local randp = scalar(p1_mata)
+				matrix `observed' = (`obs_stat')
 			}
+			rdlocrand_randp, draws(`draws') observed(`observed') interfci(`interfci')
+			matrix `pv' = r(p)
+			if `interfci'>0 {
+				matrix `quantiles' = r(quantiles)
+				local k1 = `quantiles'[1,1]
+				local k2 = `quantiles'[1,2]
+			}
+			mata: mata drop `draws'
+			if `nstats'==3 {
+				matrix aux1 = `pv'
+				matrix aux2 = `observed'
+			}
+			else local randp = `pv'[1,1]
+			di as text "Randomization-based test complete."
 		}
 	} 
 	else {
@@ -748,7 +730,7 @@ program define rdrandinf, rclass sortpreserve
 	restore
 	
 	if "`fuzzy_stat'"!="tsls"{
-		if `interfci'>0{
+		if `interfci'>0 & "`bernoulli'"==""{
 			preserve
 			qui use `permbase', clear
 				local qlow = 100*`interfci'/2

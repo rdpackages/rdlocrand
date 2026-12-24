@@ -51,13 +51,14 @@ program define rdrandinf_model, rclass
 		
 		if "`stat'"=="ranksum"{
 			ranksum `outvar' if `touse', by(`treatment')
-			return scalar stat = r(z)
-			ret scalar asy_pval = 2*normal(-abs(r(z)))
+			local z = cond(r(Var_a)==0, 0, r(z))
+			return scalar stat = `z'
+			ret scalar asy_pval = 2*normal(-abs(`z'))
 		}
 		
 		if "`stat'"=="all"{
 			ranksum `outvar' if `touse', by(`treatment')
-			ret scalar stat3 = r(z)
+			ret scalar stat3 = cond(r(Var_a)==0, 0, r(z))
 			ksmirnov `outvar' if `touse', by(`treatment')
 			return scalar stat2 = r(D)
 			if "`weights'"==""{

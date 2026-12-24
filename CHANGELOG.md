@@ -3,6 +3,24 @@
 All notable changes to RDLOCRAND will be recorded here. This changelog starts
 with the May 2026 modernization baseline.
 
+## [Unreleased]
+
+### Fixed
+
+- Rank-sum tests now account for tied outcomes in Python and in R with
+  `statistic="all"`. The Python fuzzy Anderson–Rubin test now uses sample
+  variances in each group for the large-sample p-value at `p=0`.
+- Randomization tests keep numerically equal statistics tied. Bernoulli
+  tests exclude assignments with an empty group from p-values and
+  interference intervals and retain valid single-observation groups.
+  These corrections also apply to the rank-sum calculation in `rdrbounds`.
+- Fixed Bernoulli Anderson–Rubin draws in R and Python, Bernoulli interference
+  intervals in Stata, and unused Python simulation entries when a small
+  window limits the number of permutations.
+
+Thanks to Marc Shervin Ignacio (@Auxes1s) for reporting issue #13 and
+contributing the R and Python fixes and tests in PRs #14 and #15.
+
 ## [3.0] - 2026-10-04
 
 ### Fixed

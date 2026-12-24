@@ -25,4 +25,5 @@ f lrdlocrand.mlib
 f rdlocrand_illustration.do
 f rdlocrand_senate.dta
 f rdlocrand_inference.ado
+f rdlocrand_randp.ado
 f rdlocrand_hc.ado
