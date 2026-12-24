@@ -88,6 +88,19 @@ for (p in c(0, 1, 2)) for (kernel in c('uniform', 'triangular', 'epan')) {
   }
 }
 
+# The large-sample rank-sum p-value accounts for ties, alone and with statistic='all'.
+R <- c(-(1:30), 0:29)
+set.seed(1)
+for (Y in list(rbinom(60, 1, ifelse(R >= 0, .35, .12)), sample(1:5, 60, TRUE), rnorm(60))) {
+  expected <- wilcox.test(Y[R >= 0], Y[R < 0], exact = FALSE, correct = FALSE)$p.value
+  one <- quiet(rdrandinf(Y, R, wl = -30, wr = 29, statistic = 'ranksum', reps = 20))
+  all <- quiet(rdrandinf(Y, R, wl = -30, wr = 29, statistic = 'all', reps = 20))
+  equal(one$asy.pvalue, expected)
+  equal(all$asy.pvalue[3], expected)
+}
+constant <- quiet(rdrandinf(rep(1, 60), R, wl = -30, wr = 29, statistic = 'all', reps = 20))
+equal(constant$p.value[3], 1)
+
 # Nonzero sharp nulls use the same regression and HC2 variance as zero nulls.
 set.seed(2)
 R <- runif(80, -1, 1)

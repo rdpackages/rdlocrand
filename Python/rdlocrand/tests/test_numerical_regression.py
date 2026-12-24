@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import statsmodels.api as sm
 from numpy.testing import assert_allclose
-from scipy.stats import ks_2samp, norm
+from scipy.stats import ks_2samp, mannwhitneyu, norm, ttest_ind
 
 from rdlocrand import rdrandinf, rdwinselect
 from rdlocrand.rdlocrand_fun import ksmirnov_statistic
@@ -32,6 +32,32 @@ class NumericalRegression(unittest.TestCase):
                 lo, hi = row[5:7]
                 assert_allclose(row[3:5], [np.sum((r >= lo) & (r < 0)),
                                            np.sum((r >= 0) & (r <= hi))])
+
+    def test_large_sample_ranksum_with_ties(self):
+        # The rank-sum variance accounts for ties, alone and with statistic='all'.
+        r = np.arange(-30, 30).astype(float)
+        rng = np.random.default_rng(1)
+        for y in (rng.binomial(1, .3, 60), rng.integers(1, 6, 60), rng.normal(size=60)):
+            y = y.astype(float)
+            expected = mannwhitneyu(y[r >= 0], y[r < 0], use_continuity=False,
+                                    method='asymptotic').pvalue
+            one = quiet(rdrandinf, y, r, wl=-30, wr=29, statistic='ranksum', reps=20)
+            together = quiet(rdrandinf, y, r, wl=-30, wr=29, statistic='all', reps=20)
+            assert_allclose(one['asy.pvalue'], expected)
+            assert_allclose(together['asy.pvalue'][2], expected)
+        constant = quiet(rdrandinf, np.ones(60), r, wl=-30, wr=29, statistic='ranksum', reps=20)
+        assert_allclose(constant['p.value'], 1)
+
+    def test_large_sample_anderson_rubin(self):
+        # Unequal-variance t statistic with n-1 variances and a normal reference.
+        r = np.arange(-10, 10).astype(float)
+        rng = np.random.default_rng(1)
+        y = rng.normal(size=20) + .9*(r >= 0)
+        treated = (r >= 0).astype(float)
+        treated[[2, 14]] = [1, 0]
+        tstat = ttest_ind(y[r >= 0], y[r < 0], equal_var=False).statistic
+        out = quiet(rdrandinf, y, r, wl=-10, wr=9, fuzzy=[treated, 'ar'], reps=20)
+        assert_allclose(out['asy.pvalue'], 2*norm.cdf(-abs(tstat)))
 
     def test_masspoint_windows(self):
         r = np.r_[np.repeat(-np.arange(1, 11), 3), np.repeat(np.arange(10)+.5, 2)]
