@@ -1,6 +1,6 @@
 ###############################################################################
 # rdrandinf: randomization inference in RD window
-# !version 3.0 04-Oct-2026
+# !version 3.0.1 24-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -447,45 +447,27 @@ rdrandinf <- function(Y,R,
   ###############################################################################
 
 
-  if (statistic == 'all'){
-    stats.distr <- array(NA,dim=c(reps,3))
-  } else{
-    stats.distr <- array(NA,dim=c(reps,1))
-  }
-
-  if (quietly==FALSE && p==0 && fuzzy.stat!='wald'){cat('\nRunning randomization-based test...\n')}
-
   if (p==0 && fuzzy.stat!='wald'){
+    if (!quietly) cat('\nRunning randomization-based test...\n')
+
     if (is.null(bernoulli)){
-
       max.reps <- choose(n.w,n1.w)
-      reps <- min(reps,max.reps)
-      if (max.reps<reps){
-        warning(paste0('Chosen no. of reps > total no. of permutations.\n reps set to ',reps,'.'))
+      if (reps > max.reps){
+        reps <- max.reps
+        if (!quietly) cat('Chosen no. of reps > total no. of permutations.\nreps set to ',reps,'.\n',sep='')
       }
-
-      for (i in 1:reps) {
+    }
+    stats.distr <- matrix(NA_real_, nrow = reps, ncol = if (statistic=='all') 3L else 1L)
+    draw.stat <- if (is.null(fuzzy)) statistic else fuzzy.stat
+    for (i in seq_len(reps)){
+      if (is.null(bernoulli)){
         D.sample <- sample(Dw,replace=FALSE)
-        if (is.null(fuzzy)){
-          obs.stat.sample <- as.numeric(rdrandinf.model(Y.adj.null,D.sample,statistic,kweights=kweights,delta=delta)$statistic)
-        } else {
-          obs.stat.sample <- as.numeric(rdrandinf.model(Y.adj.null,D.sample,statistic=fuzzy.stat,endogtr=Tw,kweights=kweights,delta=delta)$statistic)
-        }
-        stats.distr[i,] <- obs.stat.sample
-      }
-
-    } else {
-
-      for (i in 1:reps) {
+      } else {
         D.sample <- as.numeric(runif(n.w)<=Bew)
-        if (mean(D.sample)==1 | mean(D.sample)==0){
-          stats.distr[i,] <- NA # ignore cases where bernoulli assignment mechanism gives no treated or no controls
-        } else {
-          obs.stat.sample <- as.numeric(rdrandinf.model(Y.adj.null,D.sample,statistic,kweights=kweights,delta=delta)$statistic)
-          stats.distr[i,] <- obs.stat.sample
-        }
+        if (all(D.sample==1) || all(D.sample==0)) next
       }
-
+      stats.distr[i,] <- rdrandinf.model(Y.adj.null,D.sample,draw.stat,
+                                       kweights=kweights,delta=delta)$statistic
     }
 
     if(quietly==FALSE) cat('Randomization-based test complete. \n')
@@ -550,7 +532,7 @@ rdrandinf <- function(Y,R,
   if (!is.null(interfci)){
     p.low <- interfci/2
     p.high <- 1-interfci/2
-    qq <- quantile(stats.distr,probs=c(p.low,p.high),na.rm=TRUE)
+    qq <- quantile(stats.distr[is.finite(stats.distr)],probs=c(p.low,p.high))
     interf.ci <- c(obs.stat-as.numeric(qq[2]),obs.stat-as.numeric(qq[1]))
   }
 

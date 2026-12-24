@@ -2,7 +2,7 @@
 * RDRBOUNDS: Rosenbum bounds for randomization inference in RDD
 * Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ********************************************************************************
-* !version 3.0 2026-10-04
+* !version 3.0.1 2026-12-24
 
 version 13
 
@@ -546,12 +546,16 @@ program define rdrbounds_fast_ranksum, rclass
 		exit 198
 	}
 
-	mata: st_numscalar("rdrbounds_fast_p", rdrbounds_fast_ranksum_p("`ranks'", "`treated'", "`bernoulli'", "`touse'", `reps'))
-	return scalar p = scalar(rdrbounds_fast_p)
+	tempname draws observed pv
+	mata: `draws' = rdrbounds_fast_draws("`ranks'", "`treated'", "`bernoulli'", "`touse'", `reps', "`observed'")
+	rdlocrand_randp, draws(`draws') observed(`observed')
+	matrix `pv' = r(p)
+	mata: mata drop `draws'
+	return scalar p = `pv'[1,1]
 end
 
 capture mata: mata drop rdrbounds_fast_ranksum_stat()
-capture mata: mata drop rdrbounds_fast_ranksum_p()
+capture mata: mata drop rdrbounds_fast_draws()
 mata:
 real scalar rdrbounds_fast_ranksum_stat(real vector ranks, real vector assignment)
 {
@@ -566,19 +570,20 @@ real scalar rdrbounds_fast_ranksum_stat(real vector ranks, real vector assignmen
 	estat = n0 * (n + 1) / 2
 	rankmean = mean(ranks)
 	rankvar = sum((ranks :- rankmean):^2) / (n - 1)
+	if (rankvar == 0) return(0)
 	vstat = n0 * n1 * rankvar / n
 	return((tstat - estat) / sqrt(vstat))
 }
 
-real scalar rdrbounds_fast_ranksum_p(string scalar rankvar, string scalar assignmentvar, string scalar probvar, string scalar tousevar, real scalar reps)
+real colvector rdrbounds_fast_draws(string scalar rankvar, string scalar assignmentvar, string scalar probvar, string scalar tousevar, real scalar reps, string scalar observed)
 {
-	real vector ranks, assignment, probs, stats, valid, sample
-	real scalar i, obs
+	real vector ranks, assignment, probs, stats, sample
+	real scalar i
 
 	ranks = st_data(., rankvar, tousevar)
 	assignment = st_data(., assignmentvar, tousevar)
 	probs = st_data(., probvar, tousevar)
-	obs = rdrbounds_fast_ranksum_stat(ranks, assignment)
+	st_matrix(observed, rdrbounds_fast_ranksum_stat(ranks, assignment))
 	stats = J(reps, 1, .)
 
 	for (i = 1; i <= reps; i++) {
@@ -588,8 +593,7 @@ real scalar rdrbounds_fast_ranksum_p(string scalar rankvar, string scalar assign
 		}
 	}
 
-	valid = stats :< .
-	return(mean(abs(select(stats, valid)) :>= abs(obs)))
+	return(stats)
 }
 end
 

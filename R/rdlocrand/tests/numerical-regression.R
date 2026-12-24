@@ -100,6 +100,7 @@ for (Y in list(rbinom(60, 1, ifelse(R >= 0, .35, .12)), sample(1:5, 60, TRUE), r
 }
 constant <- quiet(rdrandinf(rep(1, 60), R, wl = -30, wr = 29, statistic = 'all', reps = 20))
 equal(constant$p.value[3], 1)
+equal(quiet(rdrandinf(rep(1, 60), R, wl = -30, wr = 29, statistic = 'ranksum', reps = 20))$p.value, 1)
 
 # Nonzero sharp nulls use the same regression and HC2 variance as zero nulls.
 set.seed(2)
@@ -158,9 +159,37 @@ for (seed in 1:10) {
 # One extreme draw must not inflate the tolerance: 51 of 100 are >= 50.
 equal(rdlocrand:::rdlocrand_randomization_pvalue(c(1:99, 1e32), 50), .51)
 
-# Bernoulli draws with no treated or no controls are ignored in the interference CI.
+# Include singleton groups but exclude empty groups from the p-value and interval.
 set.seed(2)
-out <- quiet(rdrandinf(rnorm(8), c(-4:-1, 0:3), wl = -4, wr = 3, reps = 2000,
+Y <- rnorm(8)
+R <- -4:3
+set.seed(666)
+diffs <- replicate(2000, {
+  d <- runif(8) <= .5
+  if (any(d) && !all(d)) mean(Y[d])-mean(Y[!d]) else NA_real_
+})
+obs <- mean(Y[R>=0])-mean(Y[R<0])
+out <- quiet(rdrandinf(Y, R, wl = -4, wr = 3, reps = 2000,
                        bernoulli = rep(.5, 8), interfci = .1))
-stopifnot(all(is.finite(out$interf.ci)))
+equal(out$p.value, mean(abs(diffs) >= abs(obs)-1e-12, na.rm = TRUE))
+equal(out$interf.ci, obs-quantile(diffs, c(.95, .05), na.rm = TRUE))
+empty <- quiet(rdrandinf(Y, R, wl = -4, wr = 3, reps = 10,
+                         bernoulli = rep(0, 8), interfci = .1))
+stopifnot(is.na(empty$p.value), all(is.na(empty$interf.ci)))
+ar <- quiet(rdrandinf(Y, R, wl = -4, wr = 3, reps = 2000,
+                      bernoulli = rep(.5, 8), fuzzy = list(as.numeric(R>=0), 'ar')))
+equal(ar$p.value, out$p.value)
+fast <- getFromNamespace('rdrandinf.bernoulli.ranksum.pvalue', 'rdlocrand')
+for (y in list(rep(1, 8), floor(R/2))) {
+  direct <- quiet(rdrandinf(y, R, wl = -4, wr = 3, statistic = 'ranksum',
+                           bernoulli = rep(.5, 8), reps = 100))
+  equal(fast(y, R, rep(.5, 8), 100), direct$p.value)
+}
+
+# Capping permutations must give the same interval as requesting the cap directly.
+R <- -3:2
+at.cap <- quiet(rdrandinf(R, R, wl = -3, wr = 2, reps = 20, interfci = .1))
+extra <- quiet(rdrandinf(R, R, wl = -3, wr = 2, reps = 1000, interfci = .1))
+equal(extra$p.value, at.cap$p.value)
+equal(extra$interf.ci, at.cap$interf.ci)
 cat('Numerical regression checks passed.\n')

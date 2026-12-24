@@ -1,6 +1,6 @@
 #################################################################
 # Auxiliary functions for rdlocrand
-# !version 3.0 04-Oct-2026
+# !version 3.0.1 24-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 #################################################################
 
@@ -85,8 +85,8 @@ rdlocrand_randomization_pvalue <- function(draws,observed){
   observed <- abs(as.numeric(observed))
   pvalue <- rep(NaN,length(observed))
   for (k in seq_along(observed)){
-    valid <- draws[!is.na(draws[,k]),k]
-    if (is.na(observed[k]) || length(valid)==0) next
+    valid <- draws[is.finite(draws[,k]),k]
+    if (!is.finite(observed[k]) || length(valid)==0) next
     tolerance <- sqrt(.Machine$double.eps)*quantile(valid,probs=.75,names=FALSE)
     pvalue[k] <- mean(valid >= observed[k]-tolerance)
   }
@@ -162,7 +162,7 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
       ETstat <- n0*(n+1)/2
       VTstat <- n0*n1*s2/n
       se <- sqrt(VTstat)
-      stat[k] <- (Tstat-ETstat)/se
+      stat[k] <- if (s2 == 0) 0 else (Tstat-ETstat)/se
     }
     if (pvalue==TRUE){
       asy.pval <- 2*pnorm(-abs(stat))
@@ -188,7 +188,7 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
     ETstat <- n0*(n+1)/2
     VTstat <- n0*n1*s2/n
     se3 <- sqrt(VTstat)
-    stat3 <- if (se3>0) (Tstat-ETstat)/se3 else 0
+    stat3 <- if (s2 == 0) 0 else (Tstat-ETstat)/se3
     stat <- c(stat1,stat2,stat3)
     if (pvalue==TRUE){
       se1 <- sqrt(var(Y[D==1])/n1+var(Y[D==0])/n0)
@@ -260,6 +260,8 @@ rdrandinf.bernoulli.ranksum.pvalue <- function(Y,R,prob,reps,nulltau=0,seed=666)
   ranksum.stat <- function(D.sample){
     n1 <- sum(D.sample)
     n0 <- n - n1
+    if (n0 == 0 || n1 == 0) return(NA_real_)
+    if (rank.var == 0) return(0)
     Tstat <- sum(ranks[D.sample==0])
     ETstat <- n0*(n+1)/2
     VTstat <- n0*n1*rank.var/n

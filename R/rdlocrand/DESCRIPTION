@@ -1,7 +1,7 @@
 Package: rdlocrand
 Type: Package
 Title: Local Randomization Methods for RD Designs
-Version: 3.0
+Version: 3.0.1
 Authors@R: c(person(given = c("Matias", "D."),
                       family = "Cattaneo",
                       role = c("aut", "cre"),

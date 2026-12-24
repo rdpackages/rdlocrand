@@ -90,6 +90,8 @@ def ranksum_statistic(x, y):
     n0 = len(x)
     n1 = len(y)
     n = n0 + n1
+    if not n0 or not n1:
+        return np.nan
     ranks = rankdata(np.concatenate((x, y)))
     t_stat = np.sum(ranks[:n0])
     expected = n0 * (n + 1) / 2
@@ -117,8 +119,8 @@ def rdlocrand_randomization_pvalue(draws, observed):
     draws = np.abs(np.asarray(draws, dtype=float)).reshape(-1, len(observed))
     pvalue = np.full(len(observed), np.nan)
     for k in range(len(observed)):
-        valid = draws[~np.isnan(draws[:, k]), k]
-        if np.isnan(observed[k]) or len(valid) == 0:
+        valid = draws[np.isfinite(draws[:, k]), k]
+        if not np.isfinite(observed[k]) or len(valid) == 0:
             continue
         tolerance = np.sqrt(np.finfo(float).eps) * np.quantile(valid, 0.75)
         pvalue[k] = np.mean(valid >= observed[k] - tolerance)
@@ -262,13 +264,18 @@ def rdrandinf_bernoulli_ranksum_pvalue(Y, R, prob, reps, nulltau=0, seed=666):
     Y_adj_null = np.asarray(Y) - nulltau * D
     ranks = rankdata(Y_adj_null)
     n = len(D)
+    rank_var = np.var(ranks, ddof=1)
 
     def statistic_from_assignment(D_sample):
         n1 = np.sum(D_sample)
         n0 = n - n1
+        if not n0 or not n1:
+            return np.nan
+        if rank_var == 0:
+            return 0.0
         t_stat = np.sum(ranks[D_sample == 0])
         expected = n0 * (n + 1) / 2
-        variance = n0 * n1 * (n + 1) / 12
+        variance = n0 * n1 * rank_var / n
         return (t_stat - expected) / np.sqrt(variance)
 
     obs_stat = statistic_from_assignment(D)
