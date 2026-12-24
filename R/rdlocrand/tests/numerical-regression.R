@@ -126,4 +126,41 @@ one <- quiet(rdrandinf(Y, R, wl = -1, wr = 1, reps = 29, seed = 10))
 stopifnot(identical(before, .Random.seed))
 two <- quiet(rdrandinf(Y, R, wl = -1, wr = 1, reps = 29, seed = 10))
 equal(one$p.value, two$p.value)
+
+# Assignments with the same statistic must stay tied after rounding, so rescaling
+# the outcome cannot change a randomization p-value. In integer units the sums are
+# exact, which gives the reference value.
+R <- c(-(1:8), 0:7)
+D <- as.numeric(R >= 0)
+for (seed in 1:10) {
+  set.seed(seed)
+  y.int <- sample(1:7, 16, TRUE)
+  set.seed(666)
+  gap <- replicate(300, {d <- sample(D); abs(sum(y.int[d == 1])-sum(y.int[d == 0]))})
+  expected <- mean(gap >= abs(sum(y.int[D == 1])-sum(y.int[D == 0])))
+  out <- quiet(rdrandinf(y.int/10, R, wl = -8, wr = 7, reps = 300))
+  equal(out$p.value, expected)
+}
+
+# The same holds for the KS statistic: n0*n1*KS is an integer.
+R <- c(-(1:15), 0:24)
+D <- as.numeric(R >= 0)
+for (seed in 1:10) {
+  set.seed(seed)
+  y <- rnorm(40)+.6*D
+  ks.int <- function(d) round(15*25*ks(y[d == 0], y[d == 1]))
+  set.seed(666)
+  expected <- mean(replicate(300, ks.int(sample(D))) >= ks.int(D))
+  out <- quiet(rdrandinf(y, R, wl = -15, wr = 24, statistic = 'ksmirnov', reps = 300))
+  equal(out$p.value, expected)
+}
+
+# One extreme draw must not inflate the tolerance: 51 of 100 are >= 50.
+equal(rdlocrand:::rdlocrand_randomization_pvalue(c(1:99, 1e32), 50), .51)
+
+# Bernoulli draws with no treated or no controls are ignored in the interference CI.
+set.seed(2)
+out <- quiet(rdrandinf(rnorm(8), c(-4:-1, 0:3), wl = -4, wr = 3, reps = 2000,
+                       bernoulli = rep(.5, 8), interfci = .1))
+stopifnot(all(is.finite(out$interf.ci)))
 cat('Numerical regression checks passed.\n')

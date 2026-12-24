@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import numpy as np
-from rdlocrand.rdlocrand_fun import rdlocrand_inference, rdlocrand_hc_fit
+from rdlocrand.rdlocrand_fun import rdlocrand_inference, rdlocrand_hc_fit, rdlocrand_randomization_pvalue
 from scipy.stats import norm
 import statsmodels.api as sm
 from scipy.special import comb
@@ -523,12 +523,9 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
             print('Randomization-based test complete.')
 
         if statistic == 'all':
-            p_value1 = np.mean(np.abs(stats_distr[:, 0]) >= np.abs(obs_stat[0]), axis=0)
-            p_value2 = np.mean(np.abs(stats_distr[:, 1]) >= np.abs(obs_stat[1]), axis=0)
-            p_value3 = np.mean(np.abs(stats_distr[:, 2]) >= np.abs(obs_stat[2]), axis=0)
-            p_value = [p_value1, p_value2, p_value3]
+            p_value = list(rdlocrand_randomization_pvalue(stats_distr, obs_stat))
         else:
-            p_value = np.nanmean(np.abs(stats_distr) >= np.abs(obs_stat))
+            p_value = rdlocrand_randomization_pvalue(stats_distr, obs_stat)[0]
 
     else:
         p_value = np.nan
@@ -576,7 +573,7 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     if interfci is not None:
         p_low = interfci / 2
         p_high = 1 - interfci / 2
-        qq = np.quantile(stats_distr, [p_low, p_high])
+        qq = np.nanquantile(stats_distr, [p_low, p_high])
         interf_ci = np.array([float(np.asarray(obs_stat).reshape(-1)[0]) - qq[1], float(np.asarray(obs_stat).reshape(-1)[0]) - qq[0]])
 
     ###############################################################################
