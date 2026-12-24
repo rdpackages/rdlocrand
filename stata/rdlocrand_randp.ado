@@ -1,3 +1,4 @@
+*! version 3.0.1 2026-12-24
 *! Internal randomization p-values and interference quantiles
 program define rdlocrand_randp, rclass
     version 13

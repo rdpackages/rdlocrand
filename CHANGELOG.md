@@ -3,7 +3,7 @@
 All notable changes to RDLOCRAND will be recorded here. This changelog starts
 with the May 2026 modernization baseline.
 
-## [Unreleased]
+## [3.0.1] - 2026-12-24
 
 ### Fixed
 

@@ -2,7 +2,7 @@
 * RDRBOUNDS: Rosenbum bounds for randomization inference in RDD
 * Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ********************************************************************************
-* !version 3.0 2026-10-04
+* !version 3.0.1 2026-12-24
 
 version 13
 
