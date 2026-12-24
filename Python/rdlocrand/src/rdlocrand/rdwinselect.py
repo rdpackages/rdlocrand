@@ -3,7 +3,7 @@
 
 import pandas as pd
 import numpy as np
-from rdlocrand.rdlocrand_fun import rdlocrand_inference, rdlocrand_hc_fit
+from rdlocrand.rdlocrand_fun import rdlocrand_inference, rdlocrand_hc_fit, rdlocrand_randomization_pvalue
 import warnings
 from scipy.stats import norm, binomtest
 import statsmodels.api as sm
@@ -470,7 +470,7 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
                             D_sample = np.random.choice(Dw, size=len(Dw), replace=False)
                             obs_stat_sample = hotelT2(Xw, D_sample)['statistic']
                             stat_distr[i] = obs_stat_sample
-                        p_value = np.mean(np.abs(stat_distr) >= np.abs(obs_stat))
+                        p_value = rdlocrand_randomization_pvalue(stat_distr, obs_stat)[0]
                     else:
                         p_value = hotelT2(Xw, Dw)['p.value']
                     table_rdw[j, 0] = p_value
@@ -485,7 +485,7 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
                             D_sample = np.random.choice(Dw, size = len(Dw), replace=False)
                             obs_stat_sample = rdrandinf_model(Xw, D_sample, statistic=statistic, kweights=kweights)['statistic']
                             stat_distr[i, :] = obs_stat_sample
-                        p_value = np.mean(np.abs(stat_distr) >= np.abs(obs_stat), axis=0)
+                        p_value = rdlocrand_randomization_pvalue(stat_distr, obs_stat)
                     else:
                         if p == 0:
                             p_value = result['p_value']
