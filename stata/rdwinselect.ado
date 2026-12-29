@@ -2,7 +2,7 @@
 * RDWINSELECT: window selection for randomization inference in RD
 * Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ********************************************************************************
-* !version 3.0 2026-10-04
+* !version 3.1.0 2026-12-29
 
 version 13
 
@@ -69,7 +69,8 @@ program define rdwinselect, rclass sortpreserve
 		qui gen double `runvar' = `runv_aux' - `cutoff' if `touse'
 	}
 		
-	qui sum `runvar' if `touse'
+    qui markout `touse' `runvar'
+    qui sum `runvar' if `touse'
 	local runvar_max = r(max)
 	local runvar_min = r(min)
 	qui gen `treated' = `runvar' >= 0 if `runvar'!=. & `touse'
@@ -122,7 +123,7 @@ program define rdwinselect, rclass sortpreserve
 		exit 198
 	}
 	else {
-		local seed c(seed)
+		local seed -1
 	}
 	
 	if "`obsmin'"!="" & "`wmin'"!= ""{
@@ -138,8 +139,8 @@ program define rdwinselect, rclass sortpreserve
 		exit 198
 	}
 
-	qui bysort `runvar': gen `dups' = _N
-	qui sum `dups'
+	qui by `runvar': gen long `dups' = _N if `touse'
+    qui sum `dups' if `touse'
 	
 	if "`wmasspoints'"!="" & r(max)==1 {
 		di as error "No mass points detected, cannot set wmasspoints"
@@ -160,115 +161,97 @@ program define rdwinselect, rclass sortpreserve
 ** Define initial window
 ********************************************************************************
 
-	if "`wmin'"==""{
-		local posl = `N_control'
-		local posr = `N_control' + 1
+    if `nwindows'<1 | `nwindows'!=int(`nwindows') | !inrange(`level',0,1) | `reps'<1 {
+        di as error "Invalid window count, level or replication count"
+        exit 198
+    }
+    foreach value in `obsmin' `wobs' `obsstep' {
+        if `value'<1 | `value'!=int(`value') {
+            di as error "Observation counts must be positive integers"
+            exit 198
+        }
+    }
+    if "`wmasspoints'"!="" {
+        local obsmin = 1
+        local wobs = 1
+        local wasymmetric "wasymmetric"
+    }
+    if "`wmin'"=="" {
+        if "`obsmin'"=="" local obsmin = 10
+        if `obsmin'>min(`N_control',`N_treated') {
+            di as error "Not enough observations on each side. Reduce obsmin() or specify wmin()."
+            exit 198
+        }
+        local wmin_left = `runvar'[`N_control'-`obsmin'+1]
+        local wmin_right = `runvar'[`N_control'+`obsmin']
+        if "`wasymmetric'"=="" {
+            local wmin_right = max(-`wmin_left',`wmin_right')
+            local wmin_left = -`wmin_right'
+        }
+    }
+    else {
+        tokenize `wmin'
+        if "`2'"=="" {
+            local wmin_left = -`1'
+            local wmin_right = `1'
+        }
+        else {
+            local wmin_left = `1'-`cutoff'
+            local wmin_right = `2'-`cutoff'
+            local wasymmetric "wasymmetric"
+        }
+        if `wmin_left'>=0 | `wmin_right'<0 {
+            di as error "Initial window must straddle the cutoff"
+            exit 198
+        }
+    }
 
-		if "`obsmin'"==""{
-			local obsmin = 10
-		}
-		
-		if "`wmasspoints'"!=""{
-			local obsmin = 1
-			local wasymmetric "wasymmetric"
-		}
-		
-		if "`obsstep'"!=""{
-		    qui mata: rdlocrand_findwobs_sym(`obsmin',1,`posl',`posr',"`runvar'","`dups'")
-			local wmin = scalar(wlength)
-		}
-		
-		if "`wasymmetric'"!=""{
-			qui mata: rdlocrand_findwobs(`obsmin',1,`posl',`posr',"`runvar'","`dups'")
-			local wmin_left = scalar(wlength_left)
-			local posmin_left = poslist_left[1,1]
-			local wmin_right = scalar(wlength_right)
-			local posmin_right = poslist_right[1,1]
-		}
-		else{
-		    qui mata: rdlocrand_findwobs_sym(`obsmin',1,`posl',`posr',"`runvar'","`dups'")
-			local wmin_right = wlength
-			local wmin_left = -wlength
-		}
-	}
-	else {
-		local wcount: word count `wmin' 
-		if `wcount'==1{
-			local wmin_right = `wmin'
-			local wmin_left = -`wmin' 
-			qui count if `runvar'>=0 & `runvar'<=`wmin'
-			local posmin_right = `N_control' + r(N)
-			qui count if `runvar'<0 & `runvar'>=-`wmin'
-			local posmin_left = `N_control' - r(N) + 1
-		}
-		else if `wcount'==2{
-			tokenize `wmin'
-			local wmin_left = `1' - `cutoff'
-			local wmin_right = `2' - `cutoff'
-			qui count if `runvar'>=0 & `runvar'<=`wmin_right'
-			local posmin_right = `N_control' + r(N)
-			qui count if `runvar'<0 & `runvar'>=`wmin_left'
-			local posmin_left = `N_control' - r(N) + 1
-		}
-		else{
-			di as error "wmin option incorrectly specified"
-			exit 125
-		}
-	}
+    if "`obsstep'"!="" {
+        di as error "Warning: obsstep included for backward compatibility only."
+        if "`obsmin'"=="" local obsmin = 10
+        tempvar control
+        qui gen `control' = 1 - `treated'
+        mata: rdlocrand_findstep(`obsmin',`obsstep',10,"`runvar'","`treated'","`control'")
+        local wstep = scalar(step)
+    }
+    if "`wstep'"!="" {
+        if `wstep'<=0 {
+            di as error "wstep must be positive"
+            exit 198
+        }
+    }
+    else if "`wobs'"=="" local wobs = 5
 
-
-********************************************************************************
-** Define window list 
-********************************************************************************	
-
-	if "`obsstep'"!=""{
-		di as error "Warning: obsstep included for backward compatibility only."
-		di as error "The use of wstep and wobs is recommended."
-		tempvar control 
-		qui gen `control' = 1 - `treated'
-		mata: rdlocrand_findstep(`obsmin',2,10,"`runvar'","`treated'","`control'")
-		local wstep = scalar(step)
-		local wmax = `wmin' + `wstep'*(`nwindows'-1)
-		mata: W = range(`wmin',`wmax',`wstep')
-		mata: st_matrix("wlist_right",W')
-		mat wlist_left = J(1,colsof(wlist_right),.)
-	}
-	else if "`wstep'"!=""{
-		local wmax_left = max(`wmin_left' - `wstep'*(`nwindows'-1),`runvar_min')
-		local wmax_right = min(`wmin_right' + `wstep'*(`nwindows'-1),`runvar_max')
-		mata: W_left = sort(range(`wmax_left',`wmin_left',`wstep'),-1)
-		mata: W_right = range(`wmin_right',`wmax_right',`wstep')
-		mata: st_matrix("wlist_left",W_left')
-		mata: st_matrix("wlist_right",W_right')
-		
-	}
-	else {
-		if "`wobs'"=="" {
-			local wobs = 5
-		}
-		if "`wmasspoints'"!=""{
-			local wobs = 1
-		}
-		qui count if float(`runvar')>=float(`wmin_left') & `runvar'<0 & `touse'
-		local posl = max(`N_control' - r(N),1)
-		qui count if `runvar'>=0 & float(`runvar')<=float(`wmin_right') & `touse'
-		local posr = min(`N_control' + 1 + r(N),_N)
-		
-		if "`wasymmetric'"!=""{
-			mata: rdlocrand_findwobs(`wobs',`nwindows'-1,`posl',`posr',"`runvar'","`dups'")
-			mat wlist_left = (`wmin_left',wlist_left)
-			mat poslist_left = (`posmin_left',poslist_left)
-			mat wlist_right = (`wmin_right',wlist_right)
-			mat poslist_right = (`posmin_right',poslist_right)
-		}
-		else{
-		    mata: rdlocrand_findwobs_sym(`wobs',`nwindows'-1,`posl',`posr',"`runvar'","`dups'")
-			mat wlist_right = (`wmin_right',wlist)
-			mat wlist_left =  (`wmin_left',wlist)
-		}
-	}
-
-	local nmax = min(`nwindows',colsof(wlist_right))
+    // The score is sorted and observations outside the sample have missing scores.
+    // Start each increment beyond all ties at the preceding pair of endpoints.
+    local left = `wmin_left'
+    local right = `wmin_right'
+    mat wlist_left = (`left')
+    mat wlist_right = (`right')
+    forvalues j=2/`nwindows' {
+        if "`wstep'"!="" {
+            local left = `wmin_left' - (`j'-1)*`wstep'
+            local right = `wmin_right' + (`j'-1)*`wstep'
+            if `right'>`runvar_max'+1e-12 continue, break
+        }
+        else {
+            qui count if float(`runvar')<float(`left') & `touse'
+            local nl = r(N)
+            qui count if float(`runvar')>float(`right') & `touse'
+            local nr = r(N)
+            if "`wasymmetric'"=="" & min(`nl',`nr')<`wobs' continue, break
+            if max(`nl',`nr')<`wobs' continue, break
+            if `nl'>0 local left = `runvar'[max(1,`nl'-`wobs'+1)]
+            if `nr'>0 local right = `runvar'[`N_control'+`N_treated'-max(0,`nr'-`wobs')]
+            if "`wasymmetric'"=="" {
+                local right = max(-`left',`right')
+                local left = -`right'
+            }
+        }
+        mat wlist_left = (wlist_left,`left')
+        mat wlist_right = (wlist_right,`right')
+    }
+    local nmax = colsof(wlist_right)
 
 	if `nmax'<`nwindows' {
 		di as error "Warning: not enough observations to calculate `nwindows' windows."
@@ -408,22 +391,9 @@ program define rdwinselect, rclass sortpreserve
 	
 	forvalues j=1/`nmax' {	
 
-		if "`wasymmetric'"!="" & "`wstep'"=="" & "`obsstep'"==""{
-			local wlower = wlist_left[1,`j']
-			local wupper = wlist_right[1,`j']
-
-			local position_l = poslist_left[1,`j']
-			local position_r = poslist_right[1,`j']
-
-			local inwindow "`runvar' >= `runvar'[`position_l'] & `runvar' <= `runvar'[`position_r']"
-		}
-		else {
-			local wupper = wlist_right[1,`j']
-			local wlower = -`wupper'
-			mat wlist_left[1,`j'] = `wlower'
-
-			local inwindow "float(`runvar') >= float(`wlower') & float(`runvar') <= float(`wupper')"
-		}
+        local wlower = wlist_left[1,`j']
+        local wupper = wlist_right[1,`j']
+        local inwindow "float(`runvar') >= float(`wlower') & float(`runvar') <= float(`wupper')"
 
 		qui replace `Wid' = (2*`treated'-1)*`j' if `inwindow' & `Wid'==. & `touse'
 		qui replace `Wlength_left' = `wlower' if `inwindow' & `Wlength_left'==. & `touse'
@@ -443,6 +413,7 @@ program define rdwinselect, rclass sortpreserve
 		
 		if `nt'==0 | `nc'==0{
 			scalar minp = .
+            local pval_h = .
 			local pbin = . 
 			local xminp "-"
 		}
@@ -459,7 +430,7 @@ program define rdwinselect, rclass sortpreserve
 
 				if "`kernel'"=="triangular" {
 					local bwt = `wupper'
-					local bwc = `wupper'
+					local bwc = -`wlower'
 					qui gen `kweights' = 1-abs((`cutoff'-`runv_aux')/`bwt') if abs((`cutoff'-`runv_aux')/`bwt')<1 & `treated'==1
 					qui replace `kweights' = 1-abs((`cutoff'-`runv_aux')/`bwc') if abs((`cutoff'-`runv_aux')/`bwc')<1 & `treated'==0
 					local kweights_opt "[aw = `kweights']"
@@ -468,7 +439,7 @@ program define rdwinselect, rclass sortpreserve
 
 				if "`kernel'"=="epan" {
 					local bwt = `wupper'
-					local bwc = `wupper'
+					local bwc = -`wlower'
 					qui gen `kweights' = .75*(1-((`cutoff'-`runv_aux')/`bwt')^2) if abs((`cutoff'-`runv_aux')/`bwt')<1 & `treated'==1
 					qui replace `kweights' = .75*(1-((`cutoff'-`runv_aux')/`bwc')^2) if abs((`cutoff'-`runv_aux')/`bwc')<1 & `treated'==0
 					local kweights_opt "[aw = `kweights']"
@@ -492,12 +463,13 @@ program define rdwinselect, rclass sortpreserve
 						local pval_h = 1-F(r(k),r(N)-1-r(k),((r(N)-r(k)-1))/((r(N)-2)*r(k))*r(T2))
 					}
 					else{
-						qui permute `treated' stat=r(T2), reps(`reps') nowarn nodots: ///
-							hotelling `covariates', by(`treated')					
-						mat Pvals = r(p)'
-						if Pvals[1,1] ==. {
-							mat Pvals = r(p_twosided)'
-						}
+                        tempfile draws
+                        tempname observed
+                        qui permute `treated' stat=r(T2), reps(`reps') nowarn nodots saving(`draws', double): ///
+                            hotelling `covariates', by(`treated')
+                        mat `observed' = r(b)
+                        qui rdlocrand_randp using "`draws'", observed(`observed')
+                        mat Pvals = r(p)'
 						local pval_h = Pvals[1,1]
 					}
 					local xminp "-"
@@ -532,48 +504,33 @@ program define rdwinselect, rclass sortpreserve
 					}
 
 					else {
-						local stat_list ""
-						if `p'==0{
-							foreach cov in `covariates'{
-								local cov_`row' `cov'
-								local dcov_`row' `cov'
-								local stat_list "`stat_list' stat_`row'=r(stat_`row')"
-								local ++row
-							}
-							qui{
-								permute `treated' `stat_list', reps(`reps') nowarn nodots: ///
-									rdwinselect_allcovs `covariates', treat(`treated') runvar(`runvar') ///
-									`stat_rdri' `kwrd_opt'
-								mat Pvals = r(p)'
-								if Pvals[1,1] ==. {
-									mat Pvals = r(p_twosided)'
-								}
-							}
-						}
-						else {
-							foreach cov in `covariates' {
-								local cov_`row' _adj_`cov'
-								local dcov_`row' `cov'
-								local stat_list "`stat_list' stat_`row'=r(stat_`row')"
-								local ++row
-							}
-							qui{
-								permute `treated' `stat_list', reps(`reps') nowarn nodots: ///
-									rdwinselect_allcovs _adj_*, treat(`treated') runvar(`runvar') ///
-									`stat_rdri' `kwrd_opt'
-								mat Pvals = r(p)'
-								if Pvals[1,1] ==. {
-									mat Pvals = r(p_twosided)'
-								}
-							}
-						}
-					}
+                        local stat_list ""
+                        foreach cov in `covariates' {
+                            local dcov_`row' `cov'
+                            local stat_list "`stat_list' stat_`row'=r(stat_`row')"
+                            local ++row
+                        }
+                        tempfile draws
+                        tempname observed
+                        qui permute `treated' `stat_list', reps(`reps') nowarn nodots saving(`draws', double): ///
+                            rdwinselect_allcovs `covariates', treat(`treated') runvar(`runvar') ///
+                            `stat_rdri' `kwrd_opt'
+                        mat `observed' = r(b)
+                        qui rdlocrand_randp using "`draws'", observed(`observed')
+                        mat Pvals = r(p)'
+                    }
 
-					mata: minindex(st_matrix("Pvals"),1,minindpi=.,minindpj=.)
-					mata: st_numscalar("minp",min(st_matrix("Pvals")))
-					mata: st_numscalar("minindp",minindpi[1,1])
-					local ind = scalar(minindp)
-					local xminp "`dcov_`ind''"
+                    if matmissing(Pvals) {
+                        scalar minp = .
+                        local xminp "-"
+                    }
+                    else {
+                        mata: minindex(st_matrix("Pvals"),1,minindpi=.,minindpj=.)
+                        mata: st_numscalar("minp",min(st_matrix("Pvals")))
+                        mata: st_numscalar("minindp",minindpi[1,1])
+                        local ind = scalar(minindp)
+                        local xminp "`dcov_`ind''"
+                    }
 				}
 
 			}
@@ -641,12 +598,14 @@ program define rdwinselect, rclass sortpreserve
 ********************************************************************************
 
 	if "`covariates'"!=""{		
-		mata: Q = st_matrix("Results")
-		mata: rdlocrand_reclength(Q[,1],`level')
-		local rec_left = abs(Results[index,5])
-		local rec_right = abs(Results[index,6])
-		
-		if index==.{
+        local index = 0
+        forvalues j=1/`nmax' {
+            if !inrange(Results[`j',1],`level',1) continue, break
+            local index = `j'
+        }
+        if !`index' {
+            local rec_left = .
+            local rec_right = .
 			di _newline as error "Smallest window doesn't pass covariate test. " ///
 				_newline "Consider modifying smallest window or reducing the level."
 			
@@ -656,13 +615,15 @@ program define rdwinselect, rclass sortpreserve
 			local minp = .
 		}
 		else {
+            local rec_left = abs(Results[`index',5])
+            local rec_right = Results[`index',6]
 			di _newline as text "Recommended window is" as res " [" %6.3f `cutoff'-`rec_left' "; " %6.3f `cutoff'+`rec_right' "]" ///
-				 as text " with " as res Results[index,3]+Results[index,4] as text " observations (" as res Results[index,3] ///
-				 as text " below, " as res Results[index,4] as text " above)."
-			local Nw = Results[index,3]+Results[index,4]
-			local Nl = Results[index,3]
-			local Nr = Results[index,4]
-			local minp = Results[index,1]
+				 as text " with " as res Results[`index',3]+Results[`index',4] as text " observations (" as res Results[`index',3] ///
+				 as text " below, " as res Results[`index',4] as text " above)."
+			local Nw = Results[`index',3]+Results[`index',4]
+			local Nl = Results[`index',3]
+			local Nr = Results[`index',4]
+			local minp = Results[`index',1]
 		}
 	}
 	else {
@@ -684,7 +645,7 @@ program define rdwinselect, rclass sortpreserve
 			capture drop _plotvars*
 			qui svmat Results, names(_plotvars)
 			local xlabels ""
-			forvalues i=1(4)`nwindows'{
+			forvalues i=1(4)`nmax'{
 				local xlabel_`i': di %4.2f _plotvars6[`i']
 				local xlabels "`xlabels' `xlabel_`i''"
 			}

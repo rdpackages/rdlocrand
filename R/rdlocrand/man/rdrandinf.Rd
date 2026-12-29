@@ -73,7 +73,7 @@ rdrandinf(
 
 \item{dscale}{the fraction of the standard deviation of the outcome variable for the control group used as the alternative hypothesis for asymptotic power calculation. Default is 0.5.}
 
-\item{ci}{calculates a confidence interval for the treatment effect. The first element specifies alpha (typically 0.05 or 0.01); remaining elements specify a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At \code{p = 0}, test inversion uses \code{rdsensitivity}. Use a sufficiently wide grid to avoid truncating the confidence set.}
+\item{ci}{calculates a confidence interval for the treatment effect. The first element specifies alpha (typically 0.05 or 0.01); remaining elements specify a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At \code{p = 0}, test inversion uses \code{rdsensitivity}. Inversion uses the same Bernoulli probabilities when supplied. The default grid has 11 unrounded points. Widen it if an endpoint is accepted.}
 
 \item{interfci}{the level for Rosenbaum's confidence interval under arbitrary interference between units.}
 
@@ -89,7 +89,7 @@ rdrandinf(
 
 \item{obsmin}{the minimum number of observations above and below the cutoff in the smallest window used by the companion command \code{rdwinselect}. Default is 10.}
 
-\item{wmin}{the smallest window to be used (if \code{obsmin} is not specified) by the companion command \code{rdwinselect}. Specifying both \code{wmin} and \code{obsmin} returns an error.}
+\item{wmin}{a symmetric half-width or two initial limits in original score units to be used (if \code{obsmin} is not specified) by the companion command \code{rdwinselect}. Specifying both \code{wmin} and \code{obsmin} returns an error.}
 
 \item{wobs}{the number of observations to be added on each side of the cutoff at each step.}
 

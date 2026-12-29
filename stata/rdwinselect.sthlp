@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 3.0 04Oct2026}{...}
+{* *! version 3.1.0 29Dec2026}{...}
 {viewerjumpto "Syntax" "rdwinselect##syntax"}{...}
 {viewerjumpto "Description" "rdwinselect##description"}{...}
 {viewerjumpto "Options" "rdwinselect##options"}{...}
@@ -78,7 +78,7 @@ Default is {cmd:cutoff(0)}.{p_end}
 Default is {cmd:obsmin(10)}.{p_end}
 
 {p 4 8}{cmd:wmin(}{it:# #}{cmd:)} specifies the initial window to be used (if {cmd: obsmin(}{it:#}{cmd:)} is not specified).
-Can be a single number to specify the length of the (symmetric) initial window, or two numbers to specify the left and right limits of the initial window.
+Can be a single number to specify the length of the (symmetric) initial window, or two numbers to specify the left and right limits of the initial window in original score units. The recommendation stops before the first failed or undefined balance test.
 Specifying both {cmd:wmin(}{it:#}{cmd:)} and {cmd:obsmin(}{it:#}{cmd:)} returns an error.{p_end}
 
 {p 4 8}{cmd:wobs(}{it:#}{cmd:)} specifies the number of observations to be added on each side of the cutoff at each step.

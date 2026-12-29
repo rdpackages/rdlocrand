@@ -1,6 +1,6 @@
 ###############################################################################
 # rdsensitivity: sensitivity analysis for randomization inference in RD
-# !version 3.0 04-Oct-2026
+# !version 3.1.0 29-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -28,9 +28,10 @@
 #' @param Y a vector containing the values of the outcome variable.
 #' @param R a vector containing the values of the running variable.
 #' @param cutoff the RD cutoff (default is 0).
-#' @param wlist the list of windows to the right of the cutoff. By default the program constructs 10 windows around the cutoff with 5 observations each.
+#' @param wlist the list of windows to the right of the cutoff. By default the first window has at least 10 observations per side. Each step adds at least 5 per side, for up to 10 windows.
 #' @param wlist_left the list of windows to the left of the cutoff. If not specified, the windows are constructed symmetrically around the cutoff based on the values in wlist.
-#' @param tlist the list of treatment-effect values under the null to be evaluated. By default the program uses ten evenly spaced points within the asymptotic confidence interval for a constant treatment effect in the smallest window to be used.
+#' @param tlist treatment effects under the null. By default, 11 unrounded values span the first window's OLS or two-stage least squares estimate plus or minus the conventional standard error times the larger of 1.96 and the requested normal critical value. Supply a wider grid if an endpoint is accepted.
+#' @param bernoulli individual assignment probabilities for Bernoulli randomization. By default the number treated is fixed.
 #' @param statistic the randomization test statistic to be used. Allowed options are \code{diffmeans} (difference in means statistic), \code{ksmirnov} (Kolmogorov-Smirnov statistic), and \code{ranksum} (Wilcoxon-Mann-Whitney standardized statistic). Default option is \code{diffmeans}. The statistic \code{ttest} is equivalent to \code{diffmeans} and included for backward compatibility.
 #' @param p the order of the polynomial for the outcome adjustment model. Default is 0.
 #' @param evalat specifies the point at which the adjusted variable is evaluated. Allowed options are \code{cutoff} and \code{means}. Default is \code{cutoff}.
@@ -94,7 +95,7 @@ rdsensitivity <- function(Y,R,
                           reps = 1000,
                           seed = 666,
                           nodraw = FALSE,
-                          quietly = FALSE, vce = "HC3"){
+                          quietly = FALSE, vce = "HC3", bernoulli = NULL){
 
 
   ###############################################################################
@@ -129,9 +130,19 @@ rdsensitivity <- function(Y,R,
   restore_rng <- rdlocrand_seed_scope(seed)
   on.exit(restore_rng(), add = TRUE)
 
-  data <- cbind(Y,R,fuzzy)
+  if (length(ci_alpha)!=1L || !is.finite(ci_alpha) || ci_alpha<=0 || ci_alpha>=1)
+    stop('ci_alpha must be strictly between 0 and 1')
+  if (!missing(tlist)){
+    if (!length(tlist) || any(!is.finite(tlist))) stop('tlist must contain finite values')
+    tlist <- sort(unique(tlist))
+  }
+  if (length(bernoulli)==1L) bernoulli <- rep(bernoulli,length(R))
+  if (length(Y)!=length(R) || (!is.null(fuzzy) && length(fuzzy)!=length(R)) ||
+      (!is.null(bernoulli) && length(bernoulli)!=length(R))) stop('Input lengths must agree')
+  data <- cbind(Y,R,fuzzy,bernoulli)
   data <- data[complete.cases(data),,drop=FALSE]
   if (!is.null(fuzzy)) fuzzy <- data[,3]
+  if (!is.null(bernoulli)) bernoulli <- data[,ncol(data)]
   Y <- data[,1]
   R <- data[,2]
 
@@ -162,39 +173,39 @@ rdsensitivity <- function(Y,R,
   }
 
   wnum <- length(wlist)
+  if (!wnum || any(!is.finite(c(wlist,wlist_left)))) stop('Window endpoints must be finite')
+  if (!is.null(ci)){
+    matches <- which(abs(wlist_left-(ci[1]-cutoff)) <= 1e-12*(1+abs(ci[1]-cutoff)) &
+                     abs(wlist-(ci[2]-cutoff)) <= 1e-12*(1+abs(ci[2]-cutoff)))
+    if (!length(matches)) stop('window specified in ci not in wlist')
+    col <- matches[1]
+  }
 
   ###############################################################################
   # Default tau list
   ###############################################################################
 
   if (missing(tlist)){
-    D <- as.numeric(Rc >= 0)
-    wfirst <- max(wlist[1],abs(wlist_left[1]))
-    zcrit <- max(1.96,stats::qnorm(1-ci_alpha/2))
-    if (is.null(fuzzy)){
-      Yaux <- Y[abs(Rc)<=wfirst]
-      Daux <- D[abs(Rc)<=wfirst]
-      aux <- lm(Yaux ~ Daux)
-      ci.ub <- aux$coefficients['Daux']+zcrit*sqrt(vcov(aux)['Daux','Daux'])
-      ci.lb <- aux$coefficients['Daux']-zcrit*sqrt(vcov(aux)['Daux','Daux'])
-    } else {
-      Yaux <- Y[abs(Rc)<=wfirst]
-      Daux <- D[abs(Rc)<=wfirst]
-      Taux <- fuzzy[abs(Rc)<=wfirst]
-      aux <- AER::ivreg(Yaux ~ Taux,~Daux)
-      ci.ub <- aux$coefficients[2]+zcrit*sqrt(vcov(aux)[2,2])
-      ci.lb <- aux$coefficients[2]-zcrit*sqrt(vcov(aux)[2,2])
-    }
-
-    # Two decimals are too few when the interval is narrower than 0.1.
-    digits <- 2
-    if (ci.ub>ci.lb) digits <- max(2,1-floor(log10(ci.ub-ci.lb)))
-    ci.ub <- round(ci.ub,digits)
-    ci.lb <- round(ci.lb,digits)
-    wstep <- round((ci.ub-ci.lb)/10,digits)
-    tlist <- seq(ci.lb,ci.ub,by=wstep)
+    first <- round(Rc,8) >= round(wlist_left[1],8) & round(Rc,8) <= round(wlist[1],8)
+    y <- Y[first]
+    d <- D[first]==1
+    n1 <- sum(d)
+    n0 <- sum(!d)
+    if (!n0 || !n1 || length(y)<=2)
+      stop('Too few observations to construct the default grid. Supply tlist.')
+    # With one binary instrument the IV slope is a ratio of mean differences.
+    treatment <- if (is.null(fuzzy)) as.numeric(d) else fuzzy[first]
+    stage <- mean(treatment[d])-mean(treatment[!d])
+    if (!is.finite(stage) || stage==0)
+      stop('No first-stage difference. Supply tlist for Anderson-Rubin tests.')
+    center <- (mean(y[d])-mean(y[!d]))/stage
+    residual <- y-center*treatment
+    se <- sqrt(sum((residual-mean(residual))^2)/(length(y)-2)*(1/n0+1/n1))/abs(stage)
+    radius <- max(1.96,stats::qnorm(ci_alpha/2, lower.tail=FALSE))*se
+    tlist <- center + radius*((-5:5)/5)
+    if (any(!is.finite(tlist)) || any(diff(tlist)<=0))
+      stop('Cannot construct a nondegenerate grid. Supply tlist explicitly.')
   }
-
 
   ###############################################################################
   # Sensitivity analysis
@@ -221,7 +232,7 @@ rdsensitivity <- function(Y,R,
 
       aux <- rdrandinf(Y,Rc,wl=wleft,wr=wright,p=p,reps=reps,nulltau=t,
                        statistic=statistic,kernel=kernel,evall=evall,evalr=evalr,
-                       fuzzy=fuzzy,vce=vce,seed=seed,quietly=TRUE)
+                       fuzzy=fuzzy,vce=vce,seed=seed,quietly=TRUE,bernoulli=bernoulli)
       results[row,w] <- if (p > 0) aux$asy.pvalue else aux$p.value
     }
     row <- row + 1
@@ -234,21 +245,9 @@ rdsensitivity <- function(Y,R,
   ###############################################################################
 
   if (!is.null(ci)){
-    ci.window.l <- ci[1] - cutoff
-    ci.window.r <- ci[2] - cutoff
-
-    if (is.element(ci.window.r,wlist)==TRUE & is.element(ci.window.l,wlist_left)==TRUE){
-      col <- which(wlist==ci.window.r)
-      aux <- results[,col]
-
-      conf.int <- find_CI(aux,ci_alpha,tlist)
-      rownames(conf.int) <- NULL
-
-    } else{
-      stop('window specified in ci not in wlist')
-    }
+    conf.int <- find_CI(results[,col],ci_alpha,tlist)
+    rownames(conf.int) <- NULL
   }
-
 
   ###############################################################################
   # Output
@@ -270,8 +269,10 @@ rdsensitivity <- function(Y,R,
       warning('need a window grid to draw plot')
     } else if (dim(results)[1]==1){
       warning('need a tau grid to draw plot')
+    } else if (any(diff(wlist_orig)<=0)){
+      warning('Plot requires increasing right endpoints. Returning results without a plot.')
     } else {
-      filled.contour(wlist,tlist,t(results),
+      filled.contour(wlist_orig,tlist,t(results),
                      xlab='window',ylab='treatment effect',
                      key.title=title(main = 'p-value',cex.main=.8),
                      levels=seq(0,1,by=.01),col=gray.colors(100,1,0))

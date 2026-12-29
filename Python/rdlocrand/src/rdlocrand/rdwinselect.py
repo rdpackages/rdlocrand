@@ -74,8 +74,9 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
     obsmin : int, optional
         The minimum number of observations above and below the cutoff in the smallest window.
         Default is 10.
-    wmin : float, optional
-        The smallest window to be used.
+    wmin : float or pair, optional
+        A symmetric half-width or the two initial limits in original score units.
+        The recommendation stops before the first failed or undefined balance test.
     wobs : int, optional
         The number of observations to be added on each side of the cutoff at each step.
         Default is 5.
@@ -168,7 +169,20 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
     # Parameters and error checking
     ###############################################################################
     
-    if cutoff <= np.min(R) or cutoff >= np.max(R):
+    R = np.asarray(R, dtype=float).reshape(-1)
+    for value in (nwindows, obsmin, wobs, obsstep, reps):
+        if value is not None and (not np.isfinite(value) or value < 1 or int(value) != value):
+            raise ValueError('Counts must be positive integers')
+    nwindows, reps = int(nwindows), int(reps)
+    if obsstep is not None:
+        obsstep = int(obsstep)
+    if obsmin is not None:
+        obsmin = int(obsmin)
+    if wstep is not None and (not np.isfinite(wstep) or wstep <= 0):
+        raise ValueError('wstep must be positive')
+    if not 0 <= level <= 1:
+        raise ValueError('level must be in [0,1]')
+    if cutoff <= np.nanmin(R) or cutoff >= np.nanmax(R):
         raise ValueError('Cutoff must be within the range of the running variable')
     if p < 0:
         raise ValueError('p must be a positive integer')
@@ -205,49 +219,36 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
         if wstep is not None:
             raise ValueError('wstep not allowed with wmasspoints')
     
-    Rc = pd.DataFrame(np.array(R - cutoff), columns =['Rc'])
-    D = pd.DataFrame(1*np.array(R >= cutoff), columns =['D'])
-
+    # Match observations by position even for filtered pandas frames with a non-default index.
+    keep = ~np.isnan(R)
     if X is not None:
-        X = pd.DataFrame(X)
-        colnames_X = X.columns.values
-        data = pd.concat([Rc, D, X], axis = 1)
-        if not dropmissing: data = data.dropna(subset=['Rc', 'D'])
-        else: data = data.dropna()
-        data = data.sort_values('Rc')
-        X = data.drop(['Rc', 'D'],axis=1).values
+        frame = pd.DataFrame(X)
+        if len(frame) != len(R):
+            raise ValueError('X and R must have the same number of rows')
+        colnames_X = frame.columns.values
+        X = frame.to_numpy(dtype=float, na_value=np.nan)
+        if dropmissing:
+            keep &= ~np.isnan(X).any(axis=1)
+    order = np.flatnonzero(keep)[np.argsort(R[keep], kind='stable')]
+    Rc = R[order] - cutoff
+    D = (Rc >= 0).astype(int)
+    if X is not None:
+        X = X[order]
         covariate_complete = ~np.isnan(X).any(axis=1)
-    else:
-        colnames_X = None
-        data = pd.concat([Rc, D], axis = 1)
-        data = data.dropna()
-        data = data.sort_values('Rc')
-    
-    Rc = data['Rc'].values
-    D = data['D'].values
-    
+
     testing_method = 'rdrandinf' if not approx else 'approximate'
     
     n = len(Rc)
     n1 = np.sum(D)
     n0 = n - n1
-    Rc_df = pd.DataFrame({'Rc': Rc})
-    count = Rc_df.groupby('Rc').size().to_frame(name = "count")
-    dups = pd.merge(Rc_df, count, on='Rc', sort = True)['count'].values
-    
-    if np.max(dups) > 1:
-        print('Mass points detected in running variable')
-        print('You may use wmasspoints option for constructing windows at each mass point')
-        mp_left = np.unique(Rc[D == 0])
-        mp_right = np.unique(Rc[D == 1])
-        if wmasspoints:
-            nmax = min(max(len(mp_left), len(mp_right)), nwindows)
-            wlist = np.empty((2, nmax))
-    
-    ###############################################################################
-    # Define initial window
-    ###############################################################################
-    
+    if not n0 or not n1:
+        raise ValueError('Need observations on each side of the cutoff')
+    _, indices, counts = np.unique(Rc, return_inverse=True, return_counts=True)
+    dups = counts[indices.ravel()]
+    if not quietly and np.max(dups) > 1:
+        print('Mass points detected in running variable. Consider wmasspoints.')
+
+    # Define initial window and retain its two endpoints.
     if wmin is None:
         posl = n0
         posr = n0 + 1
@@ -257,46 +258,41 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
         if wmasspoints:
             obsmin = 1
             wasymmetric = True
-        if obsstep is not None:
-            wmin = findwobs_sym(obsmin, 1, posl, posr, Rc, dups)
+        if obsmin > min(n0, n1):
+            raise ValueError('Not enough observations on each side. Reduce obsmin or specify wmin.')
         if wasymmetric:
             tmp = findwobs(obsmin, 1, posl, posr, Rc, dups)
-            wmin_left = tmp['wlength_left']
-            posmin_left = tmp['poslist_left'][0]-1
-            wmin_right = tmp['wlength_right']
-            posmin_right = tmp['poslist_right'][0]-1
+            wmin_left = np.atleast_1d(tmp['wlength_left'])
+            wmin_right = np.atleast_1d(tmp['wlength_right'])
         else:
             wmin_right = findwobs_sym(obsmin, 1, posl, posr, Rc, dups)
             wmin_left = -wmin_right
     
     else:
-        if np.isscalar(wmin):
-            wmin_right = [wmin]
-            wmin_left = [-wmin]
-            posmin_right = n0 + np.sum(np.logical_and(Rc <= wmin, Rc >= 0)) - 1
-            posmin_left = n0 - np.sum(np.logical_and(Rc < 0, Rc >= -wmin))
-        elif len(wmin) == 2:
-            wmin_left = [wmin[0]]
-            wmin_right = [wmin[1]]
-            posmin_right = n0 + np.sum(np.logical_and(Rc <= wmin_right, Rc >= 0)) - 1
-            posmin_left = n0 - np.sum(np.logical_and(Rc < 0, Rc >= wmin_left))
+        limits = np.atleast_1d(wmin).astype(float)
+        if len(limits) == 1:
+            wmin_left, wmin_right = -limits, limits
+        elif len(limits) == 2:
+            wmin_left, wmin_right = limits[:1]-cutoff, limits[1:]-cutoff
+            wasymmetric = True
         else:
             raise ValueError('wmin option incorrectly specified')
-    
+        if limits.ndim != 1 or not np.isfinite(limits).all() or wmin_left[0] >= 0 or wmin_right[0] < 0:
+            raise ValueError('Initial window must straddle the cutoff')
+
     ###############################################################################
     # Define window list
     ###############################################################################
     
     if obsstep is not None:
         warnings.warn('obsstep included for backward compatibility only.\nThe use of wstep and wobs is recommended.')
-        wstep = findstep(Rc, D, obsmin, obsstep, 10)
-        wlist_right = np.linspace(wmin[0], wmin[0] + wstep * (nwindows - 1), num=nwindows)
-        wlist_left = None
-    elif wstep is not None:
-        wmax_left = max(wmin_left[0] - wstep * (nwindows - 1), min(Rc))
-        wmax_right = min(wmin_right[0] + wstep * (nwindows - 1), max(Rc))
-        wlist_left = np.sort(np.arange(wmax_left, wmin_left[0]+wstep, step=wstep))[::-1]
-        wlist_right = np.arange(wmin_right[0], wmax_right + wstep, step=wstep)
+        wstep = findstep(Rc, D, obsmin if obsmin is not None else 10, obsstep, 10)
+        if wstep <= 0:
+            raise ValueError('Cannot calculate an increment. Supply a positive wstep.')
+    if wstep is not None:
+        steps = np.arange(nwindows)*wstep
+        steps = steps[(steps == 0) | (steps+wmin_right[0] <= Rc[-1]+1e-12)]
+        wlist_left, wlist_right = wmin_left[0]-steps, wmin_right[0]+steps
     else:
         if wobs is None:
             wobs = 5
@@ -307,17 +303,17 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
         if wasymmetric:
             tmp = findwobs(wobs, nwindows - 1, posl, posr, Rc, dups)
             wlist_left = np.concatenate((np.atleast_1d(wmin_left), tmp['wlist_left']))
-            poslist_left = np.concatenate(([posmin_left], np.array(tmp['poslist_left'])-1))
             wlist_right = np.concatenate((np.atleast_1d(wmin_right), tmp['wlist_right']))
-            poslist_right = np.concatenate(([posmin_right], np.array(tmp['poslist_right'])-1))
         else:
             wlist = findwobs_sym(wobs, nwindows - 1, posl, posr, Rc, dups)
             wlist_right = np.concatenate((wmin_right, wlist))
-            wlist_left = np.concatenate((wmin_left, wlist))
+            wlist_left = -wlist_right
     
-    nmax = min(nwindows, len(wlist_right))
+    # Do not repeat a terminal window when the last mass point is exhausted.
+    distinct = np.r_[True, (np.diff(wlist_left) != 0) | (np.diff(wlist_right) != 0)]
+    wlist_left, wlist_right = wlist_left[distinct], wlist_right[distinct]
+    nmax = len(wlist_right)
     if nmax < nwindows:
-        print()
         warnings.warn('Not enough observations to calculate all windows. '
                       'Consider changing wmin(), wobs(), or wstep().')
         
@@ -388,22 +384,8 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
         print("=" * 80)
 
     for j in range(nmax):
-        if wasymmetric and wstep is None and obsstep is None:
-            wlower = wlist_left[j]
-            wupper = wlist_right[j]
-
-            position_l = poslist_left[j]
-            position_r = poslist_right[j]
-
-            ww = (Rc >= Rc[position_l]) & (Rc <= Rc[position_r])
-
-        else:
-            wupper = wlist_right[j]
-            wlower = -wupper
-            if wlist_left is not None: wlist_left[j] = wlower
-            else: wlist_left = None
-
-            ww = (Rc >= wlower) & (Rc <= wupper)
+        wlower, wupper = wlist_left[j], wlist_right[j]
+        ww = (Rc >= wlower) & (Rc <= wupper)
 
         if X is not None:
             ww = ww & covariate_complete
@@ -439,12 +421,16 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
 
                 kweights = np.ones(n_w)
 
+                if kernel != 'uniform':
+                    if wupper == 0:
+                        raise ValueError('A nonuniform kernel requires a positive right bandwidth')
+                    bandwidth = np.where(Dw == 1, wupper, -wlower)
                 if kernel == 'triangular':
-                    kweights = (1 - np.abs(Rw / wupper)) * (np.abs(Rw / wupper) <= 1)
+                    kweights = (1 - np.abs(Rw / bandwidth)) * (np.abs(Rw / bandwidth) <= 1)
                     if p == 0:
                         kweights[kweights == 0] = np.finfo(float).eps
                 elif kernel == 'epan':
-                    kweights = 0.75 * (1 - (Rw / wupper) ** 2) * (np.abs(Rw / wupper) <= 1)
+                    kweights = 0.75 * (1 - (Rw / bandwidth) ** 2) * (np.abs(Rw / bandwidth) <= 1)
                     if p == 0:
                         kweights[kweights == 0] = np.finfo(float).eps
 
@@ -524,18 +510,13 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
     if X is not None:
         Pvals = table_rdw[:, 0]
 
-        if (not np.isnan(Pvals[0])) and (Pvals[0] < level):
-            print('Smallest window does not pass covariate test.')
-            print('Decrease smallest window or reduce level.')
-            tmp = -1
-            rec_length = np.full((2,),np.nan)
-            rec_window = np.full((2,),np.nan)
-        elif np.all(Pvals >= level):
-            tmp = len(Pvals)-1
-            rec_window = [cutoff + table_rdw[tmp, 5], cutoff + table_rdw[tmp, 6]]
+        failed = np.flatnonzero(~np.isfinite(Pvals) | (Pvals < level))
+        tmp = (failed[0] if failed.size else len(Pvals)) - 1
+        if tmp < 0:
+            if not quietly:
+                print('Smallest window does not pass the covariate test.')
+            rec_window = np.full(2, np.nan)
         else:
-            tmp = np.min(np.where(Pvals < level))
-            tmp -= 1
             rec_window = [cutoff + table_rdw[tmp, 5], cutoff + table_rdw[tmp, 6]]
 
         if (not quietly) and (tmp != -1):
@@ -554,7 +535,7 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
     ###############################################################################
 
     if plot:
-        if 'X' in locals():
+        if X is not None:
             import matplotlib.pyplot as plt
 
             rdwinselect_plot = plt.figure().gca()
@@ -569,7 +550,7 @@ def rdwinselect(R, X=None, cutoff=0, obsmin=None, wmin=None, wobs=None, wstep=No
     # Output
     ###############################################################################
 
-    table_sumstats_index = ['Number of obs', '1th percentile', '5th percentile', '10th percentile', '20th percentile']
+    table_sumstats_index = ['Number of obs', '1st percentile', '5th percentile', '10th percentile', '20th percentile']
     table_sumstats_columns = ['Left of c', 'Right of c']
     table_sumstats = pd.DataFrame(table_sumstats, 
                          index = table_sumstats_index, 

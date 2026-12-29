@@ -216,19 +216,16 @@ class NumericalRegression(unittest.TestCase):
         y = d/2 + np.random.default_rng(12).normal(size=200)
         for alpha in (.05, .01):
             ref = None
-            for unit in (1, .01, .001):
+            for unit in (1, .01, .001, 1.3e-7):
                 out = quiet(rdsensitivity, y*unit, r, wlist=[1], ci=[-1, 1], ci_alpha=alpha,
                             reps=200, nodraw=True)
                 fit = sm.OLS(y*unit, sm.add_constant(d)).fit()
-                half = norm.ppf(1-alpha/2)*fit.bse[1]
-                grid = np.asarray(out['tlist'])
-                step = grid[1]-grid[0]
-                self.assertLess(abs(grid[0]-(fit.params[1]-half)), step/5)
-                self.assertGreater(grid[-1], fit.params[1]+half-step/5)
-                self.assertIn(len(grid), range(9, 14))
+                half = max(1.96, norm.ppf(1-alpha/2))*fit.bse[1]
+                expected = fit.params[1]+np.linspace(-1, 1, 11)*half
+                assert_allclose(out['tlist']/unit, expected/unit, atol=1e-12)
                 ci = np.asarray(out['ci'], dtype=float)/unit
                 ref = ci if ref is None else ref
-                assert_allclose(ci, ref, rtol=.1)
+                assert_allclose(ci, ref, atol=1e-12)
 
     def test_rng_preservation(self):
         r = np.linspace(-1, 1, 80)

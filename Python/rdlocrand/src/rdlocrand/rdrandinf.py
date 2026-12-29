@@ -102,7 +102,8 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
         (typically 0.05 or 0.01); remaining elements specify a treatment-effect grid. TSLS uses normal
         intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied.
         Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid.
-        At p = 0, test inversion uses rdsensitivity. Use a sufficiently wide grid to avoid truncating the confidence set.
+        At p = 0, test inversion uses rdsensitivity. Inversion uses the same Bernoulli probabilities when supplied.
+        The default grid has 11 unrounded points. Widen it if an endpoint is accepted.
     interfci : float, optional
         The level for Rosenbaum's confidence interval under arbitrary interference between units.
     bernoulli : array-like, optional
@@ -120,9 +121,9 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     obsmin : int, optional
         The minimum number of observations above and below the cutoff in the smallest window used by the companion command rdwinselect.
         Default is 10.
-    wmin : float, optional
+    wmin : float or pair, optional
         The smallest window to be used (if obsmin is not specified) by the companion command rdwinselect.
-        Specifying both wmin and obsmin returns an error.
+        Use a symmetric half-width or the two limits in original score units. Specifying both wmin and obsmin returns an error.
     wobs : int, optional
         The number of observations to be added on each side of the cutoff at each step.
     wstep : float, optional
@@ -212,11 +213,11 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     if ci is not None:
         ci = np.atleast_1d(ci).astype(float)
     randmech = 'fixed margins'
-    Rc_long = R - cutoff
+    R_long = R
 
     if fuzzy is not None:
         statistic = ''
-        if isinstance(fuzzy, list) and (len(fuzzy)==2):
+        if isinstance(fuzzy, (list, tuple)) and len(fuzzy) == 2 and isinstance(fuzzy[1], str):
             fuzzy_tr = np.array(fuzzy[0])
             if (fuzzy[1] == 'ar') or (fuzzy[1] == 'itt'):
                 fuzzy_stat = 'ar'
@@ -234,32 +235,25 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     if p > 0:
         vce = inference['vce']
 
-    if fuzzy is None:
-        if bernoulli is None:
-            data = np.column_stack((Y, R))
-            data = data[~np.isnan(data).any(axis=1)]
-            Y = data[:, 0]
-            R = data[:, 1]
-        else:
-            data = np.column_stack((Y, R, bernoulli))
-            data = data[~np.isnan(data).any(axis=1)]
-            Y = data[:, 0]
-            R = data[:, 1]
-            bernoulli = data[:, 2]
-    else:
-        if bernoulli is None:
-            data = np.column_stack((Y, R, fuzzy_tr))
-            data = data[~np.isnan(data).any(axis=1)]
-            Y = data[:, 0]
-            R = data[:, 1]
-            fuzzy_tr = data[:, 2]
-        else:
-            data = np.column_stack((Y, R, bernoulli, fuzzy_tr))
-            data = data[~np.isnan(data).any(axis=1)]
-            Y = data[:, 0]
-            R = data[:, 1]
-            bernoulli = data[:, 2]
-            fuzzy_tr = data[:, 3]
+    if not np.isscalar(reps) or not np.isfinite(reps) or int(reps) != reps or reps < 1:
+        raise ValueError('reps must be a positive integer')
+    reps = int(reps)
+    if bernoulli is not None and np.ndim(bernoulli) == 0:
+        bernoulli = np.full(len(R), bernoulli)
+    columns = [Y, R]
+    if fuzzy is not None:
+        columns.append(fuzzy_tr)
+    if bernoulli is not None:
+        columns.append(bernoulli)
+    data = np.column_stack(columns).astype(float)
+    data = data[~np.isnan(data).any(axis=1)]
+    if not len(data):
+        raise ValueError('No complete observations')
+    Y, R = data[:, 0], data[:, 1]
+    if fuzzy is not None:
+        fuzzy_tr = data[:, 2]
+    if bernoulli is not None:
+        bernoulli = data[:, -1]
 
     if cutoff < np.min(R) or cutoff > np.max(R):
         raise ValueError('Cutoff must be within the range of the running variable')
@@ -282,8 +276,10 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
         raise ValueError('Kernel only allowed for diffmeans')
 
     if ci is not None:
-        if ci[0] > 1 or ci[0] < 0:
-            raise ValueError('ci must be in [0,1]')
+        if not ci.size or not np.isfinite(ci).all() or not 0 < ci[0] < 1:
+            raise ValueError('ci requires a significance level strictly between 0 and 1 and finite grid values')
+        if statistic == 'all':
+            raise ValueError('Select one test statistic for confidence interval inversion')
     
     if interfci is not None:
         if interfci > 1 or interfci < 0:
@@ -340,11 +336,14 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
             wselect = 'rdwinselect'
             if not quietly:
                 print('\nRunning rdwinselect...\n')
-            rdwlength = rdwinselect(Rc_long, covariates, obsmin=obsmin, obsstep=obsstep, wmin=wmin, wstep=wstep, wobs=wobs,
+            rdwlength = rdwinselect(R_long, covariates, cutoff=cutoff, obsmin=obsmin, obsstep=obsstep, wmin=wmin, wstep=wstep, wobs=wobs,
                                 wasymmetric=wasymmetric, wmasspoints=wmasspoints, dropmissing=dropmissing, nwindows=nwindows,
                                 statistic=rdwstat, p=p, vce=vce, approx=approx, reps=rdwreps, plot=plot, level=level, seed=seed, quietly=True)
-            wl = cutoff + rdwlength['w_left']
-            wr = cutoff + rdwlength['w_right']
+            if seed > 0:
+                np.random.seed(seed)  # match a direct test and its inversion in the selected window
+            wl, wr = rdwlength['w_left'], rdwlength['w_right']
+            if not np.isfinite([wl, wr]).all():
+                raise ValueError('No window passed the covariate balance tests')
             if not quietly:
                 print('\nrdwinselect complete.\n')
 
@@ -364,24 +363,14 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     if fuzzy is not None:
         Tw = fuzzy_tr[ww]
 
-    if bernoulli is None:
-        data = np.column_stack((Yw, Rw, Dw))
-        data = data[~np.isnan(data).any(axis=1)]
-        Yw = data[:, 0]
-        Rw = data[:, 1]
-        Dw = data[:, 2]
-    else:
+    if bernoulli is not None:
         Bew = bernoulli[ww]
-        data = np.column_stack((Yw, Rw, Dw, Bew))
-        data = data[~np.isnan(data).any(axis=1)]
-        Yw = data[:, 0]
-        Rw = data[:, 1]
-        Dw = data[:, 2]
-        Bew = data[:, 3]
 
     n_w = len(Dw)
     n1_w = int(np.sum(Dw))
     n0_w = n_w - n1_w
+    if not n0_w or not n1_w:
+        raise ValueError('Window must contain observations on both sides of the cutoff')
 
     ###############################################################################
     # Summary statistics
@@ -411,6 +400,8 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
 
     kweights = np.ones(n_w)
 
+    if kernel != 'uniform' and (wr == cutoff or wl == cutoff):
+        raise ValueError('Nonuniform kernels require positive bandwidths on both sides')
     if kernel == 'triangular':
         bwt = wr - cutoff
         bwc = wl - cutoff
@@ -426,6 +417,8 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
     # Outcome adjustment: model and null hypothesis
     ###############################################################################
 
+    if not kweights[Dw == 1].any() or not kweights[Dw == 0].any():
+        raise ValueError('Window must have positive weight on both sides of the cutoff')
     Y_adj = Yw.copy()
 
     if p > 0:
@@ -454,11 +447,9 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
 
         if fuzzy_stat == 'wald':
             firststagereg = sm.OLS(Tw, sm.add_constant(Dw)).fit()
-            aux = IV2SLS(dependent = Yw, 
-                            exog = np.ones(n_w),
-                            endog = Tw,
-                            instruments = Dw,
-                            weights = kweights).fit(cov_type = 'robust')
+            positive = kweights > 0
+            aux = IV2SLS(Yw[positive], np.ones(positive.sum()), Tw[positive], Dw[positive],
+                         weights=kweights[positive]).fit(cov_type='robust')
             obs_stat = aux.params.iloc[1]
             se = aux.std_errors.iloc[1]
             critical = 1.96 if ci is None else norm.ppf(1-ci[0]/2)
@@ -506,9 +497,11 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
             if bernoulli is None:
                 D_sample = np.random.choice(Dw, size=n_w, replace=False)
             else:
-                D_sample = np.random.uniform(0, 1, n_w) <= Bew
+                D_sample = (np.random.uniform(0, 1, n_w) <= Bew).astype(int)
                 if D_sample.all() or not D_sample.any():
                     continue
+            if kernel != 'uniform' and (not kweights[D_sample == 0].any() or not kweights[D_sample == 1].any()):
+                continue
             stats_distr[i, :] = rdrandinf_model(
                 Y_adj_null, D_sample, draw_stat, kweights=kweights, delta=delta
             )['statistic']
@@ -549,7 +542,8 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
         elif fuzzy_stat != 'wald':
             wr_c, wl_c = wr-cutoff, wl-cutoff
             fuzzy_ci = None if fuzzy is None else fuzzy_tr
-            opts = dict(p=p, wlist=[wr_c], wlist_left=[wl_c], statistic=statistic,
+            opts = dict(p=p, wlist=[wr_c], wlist_left=[wl_c],
+                        statistic=statistic if fuzzy is None else 'diffmeans', bernoulli=bernoulli,
                         kernel=kernel, vce=vce, fuzzy=fuzzy_ci, ci=[wl_c, wr_c],
                         ci_alpha=ci_alpha, reps=reps, quietly=quietly, seed=seed)
             if len(ci) > 1:
@@ -557,7 +551,7 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
             conf_int = rdsensitivity_inner(Y, Rc, **opts)['ci']
         else:
             conf_int = np.array([[ci_lb, ci_ub]])
-        if np.any(np.isnan(conf_int)):
+        if not quietly and np.any(np.isnan(conf_int)):
             print('No grid points accepted. Consider a larger tlist in ci() option.')
 
     ###############################################################################
@@ -674,14 +668,14 @@ def rdrandinf(Y, R, cutoff=0, wl=None, wr=None, statistic='diffmeans', p=0, eval
             print()
             if fuzzy_stat != 'wald':
                 if len(conf_int) == 1:
-                    print(f"{(1 - ci_alpha) * 100:.0f}% confidence interval: [{round(conf_int[0,0],3)},{round(conf_int[0,1],3)}]")
+                    print(f"{(1 - ci_alpha) * 100:.0f}% confidence interval: [{conf_int[0,0]:.7g}, {conf_int[0,1]:.7g}]")
                 else:
                     print(f"{(1 - ci_alpha) * 100:.0f}% confidence interval:")
-                    print(np.round(conf_int, 3))
+                    print(conf_int)
                     print()
                     print("Note: CI is disconnected - each row is a subset of the CI")
             else:
-                print(f"{(1 - ci_alpha) * 100:.0f}% confidence interval: [{round(ci_lb, 3):.3f}, {round(ci_ub, 3):.3f}]")
+                print(f"{(1 - ci_alpha) * 100:.0f}% confidence interval: [{ci_lb:.7g}, {ci_ub:.7g}]")
                 print("CI based on asymptotic approximation")
 
         if interfci is not None:

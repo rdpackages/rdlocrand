@@ -39,7 +39,7 @@ rdwinselect(
 
 \item{obsmin}{the minimum number of observations above and below the cutoff in the smallest window. Default is 10.}
 
-\item{wmin}{the smallest window to be used.}
+\item{wmin}{a symmetric half-width or the two initial limits in original score units. The recommendation stops before the first failed or undefined balance test.}
 
 \item{wobs}{the number of observations to be added on each side of the cutoff at each step. Default is 5.}
 

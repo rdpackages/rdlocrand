@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 3.0 04Oct2026}{...}
+{* *! version 3.1.0 29Dec2026}{...}
 {viewerjumpto "Syntax" "rdsensitivity##syntax"}{...}
 {viewerjumpto "Description" "rdsensitivity##description"}{...}
 {viewerjumpto "Options" "rdsensitivity##options"}{...}
@@ -28,6 +28,7 @@
 {cmd:evalat(}{it:point}{cmd:)}
 {cmd:kernel(}{it:kerneltype}{cmd:)}
 {cmd:fuzzy(}{it:fuzzy_var [fuzzy_stat]}{cmd:)}
+{cmd:bernoulli(}{it:varname}{cmd:)}
 {cmd:ci(}{it:# #}{cmd:)}
 {cmd:ci_alpha(}{it:#}{cmd:)}
 {cmd:reps(}{it:#}{cmd:)}
@@ -79,8 +80,7 @@ When not specified, the command uses symmetric windows around the cutoff based o
 {p_end}
 
 {p 4 8}{cmd:tlist(}{it:numlist}{cmd:)} specifies the list of null values for the treatment effect.
-By default the program uses ten evenly spaced points within the
-asymptotic confidence interval for a constant treatment effect in the smallest window to be used.{p_end}
+By default, 11 unrounded values span the first window's OLS or two-stage least squares estimate plus or minus the conventional standard error times the larger of 1.96 and the requested normal critical value. Supply a wider grid if an endpoint is accepted.{p_end}
 
 {dlgtab:Statistic}
 
@@ -103,6 +103,8 @@ Default is {cmd:kernel(uniform)}.
 {p 4 8}{cmd:fuzzy(}{it:fuzzy_var [fuzzy_stat]}{cmd:)} specifies the endogenous treatment variable in a fuzzy design. This option uses an Anderson-Rubin/intention-to-treat statistic.
 
 {dlgtab:Inference}
+
+{p 4 8}{cmd:bernoulli(}{it:varname}{cmd:)} specifies individual assignment probabilities for Bernoulli randomization. By default, randomization fixes the number treated.{p_end}
 
 {p 4 8}{cmd:ci(}{it:# #}{cmd:)} returns the confidence interval corresponding to the indicated window.
 The first value is the left limit and the second value is the right limit of the window.
@@ -153,6 +155,8 @@ Default is {cmd:seed(666)}.{p_end}
 {marker saved_results}{...}
 {title:Saved results}
 
+{p 4 8}When {cmd:ci()} is specified, {cmd:r(ci_boundary)} is one if either endpoint of the grid is accepted and zero otherwise.{p_end}
+
 {p 4 8}{cmd:rdsensitivity} saves the following in {cmd:r()}:
 
 {synoptset 20 tabbed}{...}
@@ -165,6 +169,7 @@ Default is {cmd:seed(666)}.{p_end}
 {synopt:{cmd:r(vce)}} HC estimator when the effective polynomial degree is positive{p_end}
 
 {p2col 5 20 24 2: Matrices}{p_end}
+{synopt:{cmd:r(tlist)}} row vector of tested null effects.{p_end}
 {synopt:{cmd:r(results)}} matrix of p-values.{p_end}
 {synopt:{cmd:r(CI)}} confidence interval matrix (if {cmd:ci} option is specified).{p_end}
 		

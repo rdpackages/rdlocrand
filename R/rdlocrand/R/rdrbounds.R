@@ -1,6 +1,6 @@
 ###############################################################################
 # rdrbounds: Rosenbaum bounds for randomization inference in RD
-# !version 3.0 04-Oct-2026
+# !version 3.1.0 29-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -40,12 +40,16 @@
 #' @param kernel specifies the type of kernel to use as a weighting scheme. Allowed kernel types are \code{uniform} (uniform kernel), \code{triangular} (triangular kernel), and \code{epan} (Epanechnikov kernel). Default is \code{uniform}.
 #' @param fuzzy indicates that the RD design is fuzzy. \code{fuzzy} should be specified as a vector containing the values of the endogenous treatment variable. This option uses an Anderson-Rubin/intention-to-treat statistic.
 #' @param nulltau the value of the treatment effect under the null hypothesis. Default is 0.
-#' @param prob the probabilities of treatment for each unit when the assignment mechanism is a Bernoulli trial. This option should be specified as a vector of length equal to the length of the outcome and running variables.
+#' @param prob the probabilities of treatment for each unit when the assignment mechanism is a Bernoulli trial. Supply a scalar or one probability per observation.
 #' @param fmpval reports the p-value under fixed margins randomization, in addition to the p-value under Bernoulli trials.
 #' @param reps the number of replications. Default is 1000.
 #' @param seed the seed to be used for the randomization tests.
 #'
 #' @details
+#' Each window's bounds include the baseline and the simulated two-sided p-values
+#' for high probabilities assigned to either end of the null-adjusted outcome
+#' ranking. Ties follow input order. These are extrema over the evaluated assignments.
+#'
 #' Polynomial adjustment is unavailable for Rosenbaum bounds. A positive p is
 #' replaced by \code{p = 0} and a warning is issued at the end. The bounds are computed
 #' without polynomial adjustment.
@@ -119,347 +123,92 @@ rdrbounds = function(Y,R,
     paste(paste(kernel, collapse = ', '),'not a valid kernel')
   )
 
-  data <- cbind(Y,R)
-  data <- data[complete.cases(data),]
+  if (length(reps)!=1L || !is.finite(reps) || reps<1 || floor(reps)!=reps)
+    stop('reps must be a positive integer')
+  if (missing(prob)) prob <- NULL
+  if (length(prob)==1L) prob <- rep(prob,length(R))
+  if (length(Y)!=length(R) || (!is.null(fuzzy) && length(fuzzy)!=length(R)) ||
+      (!is.null(prob) && length(prob)!=length(R))) stop('Input lengths must agree')
+  data <- cbind(Y,R,fuzzy,prob)
+  data <- data[complete.cases(data),,drop=FALSE]
   Y <- data[,1]
-  R <- data[,2]
-
-  Rc <- R - cutoff
-  D <- as.numeric(Rc >= 0)
-
-  if (missing(gamma) & missing(expgamma)){
-    gammalist <- c(1.5,2,2.5,3)
+  Rc <- data[,2]-cutoff
+  if (!is.null(fuzzy)) fuzzy <- data[,3]
+  if (!is.null(prob)){
+    prob <- data[,ncol(data)]
+    if (any(prob<0 | prob>1)) stop('prob must be in [0,1]')
   }
-  if (missing(gamma) & !missing(expgamma)){
-    gammalist <- expgamma
-  }
-  if (!missing(gamma) & missing(expgamma)){
-    gammalist <- exp(gamma)
-  }
-  if (!missing(gamma) & !missing(expgamma)){
+  if (!missing(gamma) && !missing(expgamma))
     stop('gamma and expgamma cannot be specified simultaneously')
-  }
-
+  gammalist <- if (!missing(gamma)) exp(gamma) else if (!missing(expgamma)) expgamma else c(1.5,2,2.5,3)
+  if (!length(gammalist) || any(!is.finite(gammalist) | gammalist<1))
+    stop('expgamma must contain finite values of at least 1')
   if (missing(wlist)){
-    aux <- rdwinselect(Rc,wobs=5,nwindows=5,quietly=TRUE)
-    wlist <- round(aux$results[,1],2)
+    windows <- rdwinselect(Rc,wobs=5,nwindows=10,quietly=TRUE)
+    wlist <- windows$results[,'w_right']
   }
+  if (!length(wlist) || any(!is.finite(wlist) | wlist<=0))
+    stop('Window widths must be finite and positive')
 
   restore_rng <- rdlocrand_seed_scope(seed)
   on.exit(restore_rng(), add = TRUE)
+  fast.ranksum <- statistic=='ranksum' && kernel=='uniform' && is.null(fuzzy)
+  P <- matrix(NA_real_,2,length(wlist))
+  lower <- upper <- matrix(NA_real_,length(gammalist),length(wlist))
+  cat('Running sensitivity analysis...\n')
+  for (j in seq_along(wlist)){
+    w <- wlist[j]
+    ww <- round(abs(Rc),8)<=round(w,8)
+    y <- Y[ww]
+    r <- Rc[ww]
+    d <- r>=0
+    if (!any(d) || all(d)) stop('Window must contain observations on both sides of the cutoff')
+    tr <- if (is.null(fuzzy)) NULL else fuzzy[ww]
+    evall <- if (evalat=='means') mean(r[!d]) else 0
+    evalr <- if (evalat=='means') mean(r[d]) else 0
 
-  evall <- cutoff
-  evalr <- cutoff
-  fast.ranksum <- statistic=='ranksum' & p==0 & kernel=='uniform' & is.null(fuzzy)
-
-
-  ###############################################################################
-  # Randomization p-value
-  ###############################################################################
-
-  cat('\nCalculating randomization p-value...\n')
-  P <- array(NA,dim=c(2,length(wlist)))
-
-  count <- 1
-
-  if (fmpval==FALSE){
-    for (w in wlist){
-      ww <- (round(Rc,8) >= round(-w,8)) & (round(Rc,8) <= round(w,8))
-      Dw <- D[ww]
-      Rw <- Rc[ww]
-      if (missing(prob)){
-        prob.be <- rep(mean(Dw),length(R))
-      } else{
-        prob.be <- prob
-      }
-      if (evalat=='means'){
-        evall <- mean(Rw[Dw==0])
-        evalr <- mean(Rw[Dw==1])
-      }
-      if (fast.ranksum & missing(prob)){
-        P[1,count] <- rdrandinf.bernoulli.ranksum.pvalue(Y[ww],Rw,rep(mean(Dw),length(Rw)),
-                                                          reps=reps,nulltau=nulltau)
-      } else {
-        aux <- rdrandinf(Y,Rc,wl=-w,wr=w,bernoulli=prob.be,reps=reps,p=p,
-                        nulltau=nulltau,statistic=statistic,
-                        evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                        quietly=TRUE)
-        P[1,count] <- aux$p.value
-      }
-
-      cat(paste0('\nBernoulli p-value (w = ',w,') = ',round(P[1,count],3)))
-
-      count <- count + 1
+    pvalue <- function(q){
+      if (fast.ranksum && !is.null(q))
+        return(rdrandinf.bernoulli.ranksum.pvalue(y,r,q,reps,nulltau,seed))
+      rdrandinf(y,r,wl=-w,wr=w,bernoulli=q,reps=reps,seed=seed,
+                nulltau=nulltau,statistic=statistic,evall=evall,evalr=evalr,
+                kernel=kernel,fuzzy=tr,quietly=TRUE)$p.value
     }
-  } else {
-    for (w in wlist){
-      ww <- (round(Rc,8) >= round(-w,8)) & (round(Rc,8) <= round(w,8))
-      Dw <- D[ww]
-      Rw <- Rc[ww]
-      if (missing(prob)){
-        prob.be <- rep(mean(Dw),length(R))
-      } else{
-        prob.be <- prob
+
+    baseline <- if (is.null(prob)) rep(mean(d),length(y)) else prob[ww]
+    P[1,j] <- pvalue(baseline)
+    cat(sprintf('Bernoulli p-value (w = %g) = %.3f\n',w,P[1,j]))
+    if (fmpval){
+      P[2,j] <- pvalue(NULL)
+      cat(sprintf('Fixed margins p-value (w = %g) = %.3f\n',w,P[2,j]))
+    }
+
+    # Vary assignment probabilities, keeping sample order and random draws fixed.
+    adjusted <- y-nulltau*(if (is.null(tr)) d else tr)
+    ranks <- rank(adjusted,ties.method='first')
+    n <- length(y)
+    for (i in seq_along(gammalist)){
+      G <- gammalist[i]
+      lo <- 1/(1+G)
+      hi <- G/(1+G)
+      values <- P[1,j]
+      for (k in 0:n){
+        values <- c(values,pvalue(ifelse(ranks<=k,hi,lo)))
+        if (G==1) break
+        if (k>0 && k<n) values <- c(values,pvalue(ifelse(ranks>n-k,hi,lo)))
       }
-      if (evalat=='means'){
-        evall <- mean(Rw[Dw==0])
-        evalr <- mean(Rw[Dw==1])
-      }
-      if (fast.ranksum & missing(prob)){
-        P[1,count] <- rdrandinf.bernoulli.ranksum.pvalue(Y[ww],Rw,rep(mean(Dw),length(Rw)),
-                                                          reps=reps,nulltau=nulltau)
-      } else {
-        aux.be <- rdrandinf(Y,Rc,wl=-w,wr=w,bernoulli=prob.be,reps=reps,p=p,
-                           nulltau=nulltau,statistic=statistic,
-                           evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                           quietly=TRUE)
-        P[1,count] <- aux.be$p.value
-      }
-
-      aux.fm <- rdrandinf(Y,Rc,wl=-w,wr=w,reps=reps,p=p,
-                         nulltau=nulltau,statistic=statistic,
-                         evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                         quietly=TRUE)
-      P[2,count] <- aux.fm$p.value
-
-      cat(paste0('\nBernoulli p-value (w = ',w,') = ',round(P[1,count],3)))
-      cat(paste0('\nFixed margins p-value (w = ',w,') = ',round(P[2,count],3)))
-
-      count <- count + 1
-
+      if (any(!is.finite(values)))
+        stop('Undefined randomization p-value. Check probabilities or increase reps.')
+      lower[i,j] <- min(values)
+      upper[i,j] <- max(values)
     }
   }
 
-  cat('\n')
-
-  ###############################################################################
-  # Sensitivity analysis
-  ###############################################################################
-
-
-  cat('\nRunning sensitivity analysis...\n')
-
-  count.g <- 1
-
-  if (bound=='upper'){
-
-    p.ub <- array(NA,dim=c(length(gammalist),length(wlist)))
-
-    for (G in gammalist){
-
-      plow <- 1/(1+G)
-      phigh <- G/(1+G)
-
-      count.w <- 1
-
-      for (w in wlist){
-
-        ww <- (round(Rc,8) >= round(-w,8)) & (round(Rc,8) <= round(w,8))
-        Dw <- D[ww]
-        Yw <- Y[ww]
-        Rw <- Rc[ww]
-
-        data.w <- cbind(Yw,Rw,Dw)
-        jj <- order(data.w[,1],decreasing=TRUE)
-        data.dec <- data.w[jj,]
-        Yw.dec <- data.dec[,1]
-        Rw.dec <- data.dec[,2]
-
-        nw <- length(Rw)
-        nw1 <- sum(Dw)
-        nw0 <- nw - nw1
-        pvals.ub <- vector("list", nw)
-
-        for (u in seq(1,nw)){
-
-          uplus <- c(rep(1,u),rep(0,nw-u))
-          p.aux <- phigh*uplus + plow*(1-uplus)
-          if (fast.ranksum){
-            pvals.ub[[u]] <- rdrandinf.bernoulli.ranksum.pvalue(Yw.dec,Rw.dec,p.aux,
-                                                                 reps=reps,nulltau=nulltau)
-          } else {
-            aux <- rdrandinf(Yw.dec,Rw.dec,wl=-w,wr=w,bernoulli=p.aux,reps=reps,p=p,
-                            nulltau=nulltau,statistic=statistic,
-                            evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                            quietly=TRUE)
-            pvals.ub[[u]] <- aux$p.value
-          }
-
-        }
-
-        p.ub.w <- max(unlist(pvals.ub, use.names = FALSE))
-        p.ub[count.g,count.w] <- p.ub.w
-
-        count.w <- count.w + 1
-
-      }
-
-      count.g <- count.g + 1
-
-    }
-  }
-
-  if (bound=='both'){
-
-    p.ub <- array(NA,dim=c(length(gammalist),length(wlist)))
-    p.lb <- array(NA,dim=c(length(gammalist),length(wlist)))
-
-    for (G in gammalist){
-
-      plow <- 1/(1+G)
-      phigh <- G/(1+G)
-
-      count.w <- 1
-
-      for (w in wlist){
-
-        ww <- (round(Rc,8) >= round(-w,8)) & (round(Rc,8) <= round(w,8))
-        Dw <- D[ww]
-        Yw <- Y[ww]
-        Rw <- Rc[ww]
-
-        data.w <- cbind(Yw,Rw,Dw)
-        ii <- order(data.w[,1])
-        data.inc <- data.w[ii,]
-        Yw.inc <- data.inc[,1]
-        Rw.inc <- data.inc[,2]
-        jj <- order(data.w[,1],decreasing=TRUE)
-        data.dec <- data.w[jj,]
-        Yw.dec <- data.dec[,1]
-        Rw.dec <- data.dec[,2]
-
-        nw <- length(Rw)
-        nw1 <- sum(Dw)
-        nw0 <- nw - nw1
-        pvals.ub <- vector("list", nw)
-        pvals.lb <- vector("list", nw)
-
-        for (u in seq(1,nw)){
-
-          uplus <- c(rep(1,u),rep(0,nw-u))
-          p.aux <- phigh*uplus + plow*(1-uplus)
-          if (fast.ranksum){
-            pvals.ub[[u]] <- rdrandinf.bernoulli.ranksum.pvalue(Yw.dec,Rw.dec,p.aux,
-                                                                 reps=reps,nulltau=nulltau)
-          } else {
-            aux <- rdrandinf(Yw.dec,Rw.dec,wl=-w,wr=w,bernoulli=p.aux,reps=reps,p=p,
-                            nulltau=nulltau,statistic=statistic,
-                            evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                            quietly=TRUE)
-            pvals.ub[[u]] <- aux$p.value
-          }
-          uminus <- c(rep(0,nw-u),rep(1,u))
-          p.aux <- phigh*uminus + plow*(1-uminus)
-          if (fast.ranksum){
-            pvals.lb[[u]] <- rdrandinf.bernoulli.ranksum.pvalue(Yw.inc,Rw.inc,p.aux,
-                                                                 reps=reps,nulltau=nulltau)
-          } else {
-            aux <- rdrandinf(Yw.inc,Rw.inc,wl=-w,wr=w,bernoulli=p.aux,reps=reps,p=p,
-                            nulltau=nulltau,statistic=statistic,
-                            evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                            quietly=TRUE)
-            pvals.lb[[u]] <- aux$p.value
-          }
-
-        }
-
-        p.ub.w <- max(unlist(pvals.ub, use.names = FALSE))
-        p.lb.w <- min(unlist(pvals.lb, use.names = FALSE))
-        p.ub[count.g,count.w] <- p.ub.w
-        p.lb[count.g,count.w] <- p.lb.w
-
-        count.w <- count.w + 1
-
-      }
-
-      count.g <- count.g + 1
-
-    }
-  }
-
-  if (bound=='lower'){
-
-    p.lb <- array(NA,dim=c(length(gammalist),length(wlist)))
-
-    for (G in gammalist){
-
-      plow <- 1/(1+G)
-      phigh <- G/(1+G)
-
-      count.w <- 1
-
-      for (w in wlist){
-
-        ww <- (round(Rc,8) >= round(-w,8)) & (round(Rc,8) <= round(w,8))
-        Dw <- D[ww]
-        Yw <- Y[ww]
-        Rw <- Rc[ww]
-
-        data.w <- cbind(Yw,Rw,Dw)
-        ii <- order(data.w[,1])
-        data.inc <- data.w[ii,]
-        Yw.inc <- data.inc[,1]
-        Rw.inc <- data.inc[,2]
-
-        nw <- length(Rw)
-        nw1 <- sum(Dw)
-        nw0 <- nw - nw1
-        pvals.lb <- vector("list", nw)
-
-        for (u in seq(1,nw)){
-
-          uminus <- c(rep(0,nw-u),rep(1,u))
-          p.aux <- phigh*uminus + plow*(1-uminus)
-          if (fast.ranksum){
-            pvals.lb[[u]] <- rdrandinf.bernoulli.ranksum.pvalue(Yw.inc,Rw.inc,p.aux,
-                                                                 reps=reps,nulltau=nulltau)
-          } else {
-            aux <- rdrandinf(Yw.inc,Rw.inc,wl=-w,wr=w,bernoulli=p.aux,reps=reps,p=p,
-                            nulltau=nulltau,statistic=statistic,
-                            evall=evall,evalr=evalr,kernel=kernel,fuzzy=fuzzy,
-                            quietly=TRUE)
-            pvals.lb[[u]] <- aux$p.value
-          }
-
-        }
-
-        p.lb.w <- min(unlist(pvals.lb, use.names = FALSE))
-        p.lb[count.g,count.w] <- p.lb.w
-
-        count.w <- count.w + 1
-
-      }
-
-      count.g <- count.g + 1
-
-    }
-  }
-
-  cat('\nSensitivity analysis complete.\n')
-
-
-  ###############################################################################
-  # Output
-  ###############################################################################
-
-  if (fmpval==FALSE){
-    P <- P[-2,]
-  }
-
-  if (bound=='both'){
-    output <- list(gamma = log(gammalist), expgamma = gammalist, wlist = wlist,
-                  p.values = P, lower.bound = p.lb, upper.bound = p.ub)
-  }
-
-  if (bound=='upper'){
-    output <- list(gamma = log(gammalist), expgamma = gammalist, wlist = wlist,
-                  p.values = P, upper.bound = p.ub)
-  }
-
-  if (bound=='lower'){
-    output <- list(gamma = log(gammalist), expgamma = gammalist, wlist = wlist,
-                  p.values = P, lower.bound = p.lb)
-  }
+  cat('Sensitivity analysis complete.\n')
+  output <- list(gamma=log(gammalist),expgamma=gammalist,wlist=wlist,
+                 p.values=if (fmpval) P else P[1,])
+  if (bound!='upper') output$lower.bound <- lower
+  if (bound!='lower') output$upper.bound <- upper
 
   output$p.requested <- inference$p.requested
   output$p <- p

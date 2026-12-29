@@ -1,6 +1,6 @@
 ###############################################################################
 # rdrandinf: randomization inference in RD window
-# !version 3.0.1 24-Dec-2026
+# !version 3.1.0 29-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -40,7 +40,7 @@
 #' @param nulltau the value of the treatment effect under the null hypothesis (default is 0).
 #' @param d the effect size for asymptotic power calculation. Default is 0.5 times the standard deviation of the outcome variable for the control group.
 #' @param dscale the fraction of the standard deviation of the outcome variable for the control group used as the alternative hypothesis for asymptotic power calculation. Default is 0.5.
-#' @param ci calculates a confidence interval for the treatment effect. The first element specifies alpha (typically 0.05 or 0.01); remaining elements specify a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At \code{p = 0}, test inversion uses \code{rdsensitivity}. Use a sufficiently wide grid to avoid truncating the confidence set.
+#' @param ci calculates a confidence interval for the treatment effect. The first element specifies alpha (typically 0.05 or 0.01); remaining elements specify a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At \code{p = 0}, test inversion uses \code{rdsensitivity}. Inversion uses the same Bernoulli probabilities when supplied. The default grid has 11 unrounded points. Widen it if an endpoint is accepted.
 #' @param interfci the level for Rosenbaum's confidence interval under arbitrary interference between units.
 #' @param bernoulli the probabilities of treatment for each unit when assignment mechanism is a Bernoulli trial. This option should be specified as a vector of length equal to the length of the outcome and running variables.
 #' @param reps the number of replications (default is 1000).
@@ -48,7 +48,7 @@
 #' @param quietly suppresses the output table.
 #' @param covariates the covariates used by \code{rdwinselect} to choose the window when \code{wl} and \code{wr} are not specified. This should be a matrix of size n x k where n is the total sample size and k is the number of covariates.
 #' @param obsmin the minimum number of observations above and below the cutoff in the smallest window used by the companion command \code{rdwinselect}. Default is 10.
-#' @param wmin the smallest window to be used (if \code{obsmin} is not specified) by the companion command \code{rdwinselect}. Specifying both \code{wmin} and \code{obsmin} returns an error.
+#' @param wmin a symmetric half-width or two initial limits in original score units to be used (if \code{obsmin} is not specified) by the companion command \code{rdwinselect}. Specifying both \code{wmin} and \code{obsmin} returns an error.
 #' @param wobs the number of observations to be added on each side of the cutoff at each step.
 #' @param wstep the increment in window length (if \code{obsstep} is not specified) by the companion command \code{rdwinselect}. Specifying both \code{obsstep} and \code{wstep} returns an error.
 #' @param wasymmetric allows for asymmetric windows around the cutoff when \code{wobs} is specified.
@@ -159,7 +159,10 @@ rdrandinf <- function(Y,R,
 
   randmech <- 'fixed margins'
 
-  Rc.long <- R - cutoff
+  if (length(reps)!=1L || !is.finite(reps) || reps<1 || floor(reps)!=reps)
+    stop('reps must be a positive integer')
+  if (length(bernoulli)==1L) bernoulli <- rep(bernoulli,length(R))
+  R.long <- R
 
   if (!is.null(fuzzy)){
     statistic <- ''
@@ -186,37 +189,16 @@ rdrandinf <- function(Y,R,
   p <- inference$p
   if (p > 0) vce <- inference$vce
 
-  if(is.null(fuzzy)){
-    if(is.null(bernoulli)){
-      data <- cbind(Y,R)
-      data <- data[complete.cases(data),]
-      Y <- data[,1]
-      R <- data[,2]
-    } else{
-      data <- cbind(Y,R,bernoulli)
-      data <- data[complete.cases(data),]
-      Y <- data[,1]
-      R <- data[,2]
-      bernoulli <- data[,3]
-    }
-  }
-  else {
-    if(is.null(bernoulli)){
-      data <- cbind(Y,R,fuzzy.tr)
-      data <- data[complete.cases(data),]
-      Y <- data[,1]
-      R <- data[,2]
-      fuzzy.tr <- data[,3]
-    } else{
-      data <- cbind(Y,R,bernoulli,fuzzy.tr)
-      data <- data[complete.cases(data),]
-      Y <- data[,1]
-      R <- data[,2]
-      bernoulli <- data[,3]
-      fuzzy.tr <- data[,4]
-    }
-
-  }
+  if (length(Y)!=length(R) || (!is.null(fuzzy) && length(fuzzy.tr)!=length(R)) ||
+      (!is.null(bernoulli) && length(bernoulli)!=length(R))) stop('Input lengths must agree')
+  keep <- complete.cases(Y,R)
+  if (!is.null(fuzzy)) keep <- keep & !is.na(fuzzy.tr)
+  if (!is.null(bernoulli)) keep <- keep & !is.na(bernoulli)
+  if (!any(keep)) stop('No complete observations')
+  Y <- Y[keep]
+  R <- R[keep]
+  if (!is.null(fuzzy)) fuzzy.tr <- fuzzy.tr[keep]
+  if (!is.null(bernoulli)) bernoulli <- bernoulli[keep]
 
   if (cutoff<min(R,na.rm=TRUE) | cutoff>max(R,na.rm=TRUE)) stop('Cutoff must be within the range of the running variable')
   if (p<0) stop('p must be a positive integer')
@@ -238,7 +220,11 @@ rdrandinf <- function(Y,R,
     if (evall!=cutoff | evalr!=cutoff) stop('kernel only allowed when evall=evalr=cutoff')
   }
   if (kernel!='uniform' & statistic!='ttest' & statistic!='diffmeans' & is.null(fuzzy)) stop('kernel only allowed for diffmeans')
-  if (!missing(ci)){if (ci[1]>1 | ci[1]<0) stop('ci must be in [0,1]')}
+  if (!missing(ci)){
+    if (!length(ci) || any(!is.finite(ci)) || ci[1]<=0 || ci[1]>=1)
+      stop('ci requires a significance level strictly between 0 and 1 and finite grid values')
+    if (statistic=='all') stop('Select one test statistic for confidence interval inversion')
+  }
   if (!is.null(interfci)){
     if (interfci>1 | interfci<0) stop('interfci must be in [0,1]')
     if (statistic!='diffmeans' & statistic!='ttest' & statistic!='ksmirnov' & statistic!='ranksum') stop('interfci only allowed with ttest, ksmirnov or ranksum')
@@ -281,11 +267,13 @@ rdrandinf <- function(Y,R,
     } else {
       wselect <- 'rdwinselect'
       if (quietly==FALSE) cat('\nRunning rdwinselect...\n')
-      rdwlength <- rdwinselect(Rc.long,covariates,obsmin=obsmin,obsstep=obsstep,wmin=wmin,wstep=wstep,wobs=wobs,
+      rdwlength <- rdwinselect(R.long,covariates,cutoff=cutoff,obsmin=obsmin,obsstep=obsstep,wmin=wmin,wstep=wstep,wobs=wobs,
                                wasymmetric=wasymmetric,wmasspoints=wmasspoints,dropmissing=dropmissing,nwindows=nwindows,
                                statistic=rdwstat,p=p,vce=vce,approx=approx,reps=rdwreps,plot=plot,level=level,seed=seed,quietly=TRUE)
-      wl <- cutoff + rdwlength$w_left
-      wr <- cutoff + rdwlength$w_right
+      if (seed>0) set.seed(seed) # match a direct test and its inversion in the selected window
+      wl <- rdwlength$w_left
+      wr <- rdwlength$w_right
+      if (!is.finite(wl) || !is.finite(wr)) stop('No window passed the covariate balance tests')
       if (quietly==FALSE) cat('\nrdwinselect complete.\n')
     }
   }
@@ -304,22 +292,8 @@ rdrandinf <- function(Y,R,
     Tw <- fuzzy.tr[ww]
   }
 
-  if (is.null(bernoulli)){
-    data <- cbind(Yw,Rw,Dw)
-    data <- data[complete.cases(data),]
-    Yw <- data[,1]
-    Rw <- data[,2]
-    Dw <- data[,3]
-  } else {
-    Bew <- bernoulli[ww]
-    data <- cbind(Yw,Rw,Dw,Bew)
-    data <- data[complete.cases(data),]
-    Yw <- data[,1]
-    Rw <- data[,2]
-    Dw <- data[,3]
-    Bew <- data[,4]
-  }
-
+  if (!is.null(bernoulli)) Bew <- bernoulli[ww]
+  if (!any(Dw==0) || !any(Dw==1)) stop('Window must contain observations on both sides of the cutoff')
 
   n.w <- length(Dw)
   n1.w <- sum(Dw)
@@ -357,6 +331,8 @@ rdrandinf <- function(Y,R,
 
   kweights <- rep(1,n.w)
 
+  if (kernel!='uniform' && (wr==cutoff || wl==cutoff))
+    stop('Nonuniform kernels require positive bandwidths on both sides')
   if (kernel=='triangular'){
     bwt <- wr - cutoff
     bwc <- wl - cutoff
@@ -375,6 +351,8 @@ rdrandinf <- function(Y,R,
   # Outcome adjustment: model and null hypothesis
   ###############################################################################
 
+  if (!any(kweights[Dw==1]>0) || !any(kweights[Dw==0]>0))
+    stop('Window must have positive weight on both sides of the cutoff')
   Y.adj <- Yw
 
   if (p>0){
@@ -466,6 +444,7 @@ rdrandinf <- function(Y,R,
         D.sample <- as.numeric(runif(n.w)<=Bew)
         if (all(D.sample==1) || all(D.sample==0)) next
       }
+      if (kernel!='uniform' && (!any(kweights[D.sample==1]>0) || !any(kweights[D.sample==0]>0))) next
       stats.distr[i,] <- rdrandinf.model(Y.adj.null,D.sample,draw.stat,
                                        kweights=kweights,delta=delta)$statistic
     }
@@ -504,16 +483,12 @@ rdrandinf <- function(Y,R,
       wr_c <- wr - cutoff
       wl_c <- wl - cutoff
 
-      if (length(ci)>1){
-        tlist <- ci[-1]
-        aux <- rdsensitivity(Y,Rc,p=p,wlist=wr_c,wlist_left=wl_c,tlist=tlist,fuzzy=if (is.null(fuzzy)) NULL else fuzzy.tr,ci=c(wl_c,wr_c),ci_alpha=ci.alpha,
-                             statistic=statistic,kernel=kernel,vce=vce,reps=reps,quietly=quietly,seed=seed,nodraw=TRUE)
-
-      } else {
-        aux <- rdsensitivity(Y,Rc,p=p,wlist=wr_c,wlist_left=wl_c,fuzzy=if (is.null(fuzzy)) NULL else fuzzy.tr,ci=c(wl_c,wr_c),ci_alpha=ci.alpha,
-                             statistic=statistic,kernel=kernel,vce=vce,reps=reps,quietly=quietly,seed=seed,nodraw=TRUE)
-
-      }
+      opts <- list(Y=Y,R=Rc,p=p,wlist=wr_c,wlist_left=wl_c,ci=c(wl_c,wr_c),ci_alpha=ci.alpha,
+                   statistic=if (is.null(fuzzy)) statistic else 'diffmeans',
+                   fuzzy=if (is.null(fuzzy)) NULL else fuzzy.tr,bernoulli=bernoulli,
+                   kernel=kernel,vce=vce,reps=reps,quietly=quietly,seed=seed,nodraw=TRUE)
+      if (length(ci)>1) opts$tlist <- ci[-1]
+      aux <- do.call(rdsensitivity,opts)
       conf.int <- aux$ci
     }
     else {
@@ -704,16 +679,16 @@ rdrandinf <- function(Y,R,
       cat('\n')
       if (fuzzy.stat!='wald'){
         if(nrow(conf.int)==1){
-          cat(paste0((1-ci.alpha)*100,'% confidence interval: [',round(conf.int[1],3),',',round(conf.int[2],3),']\n'))
+          cat(paste0((1-ci.alpha)*100,'% confidence interval: [',signif(conf.int[1],7),', ',signif(conf.int[2],7),']\n'))
         } else{
           cat(paste0((1-ci.alpha)*100,'% confidence interval:'))
           cat('\n')
-          print(round(conf.int,3))
+          print(signif(conf.int,7))
           cat('\n')
           cat('Note: CI is disconnected - each row is a subset of the CI')
         }
       } else {
-        cat(paste0((1-ci.alpha)*100,'% confidence interval: [',round(ci.lb,3),',',round(ci.ub,3),']\n'))
+        cat(paste0((1-ci.alpha)*100,'% confidence interval: [',signif(ci.lb,7),', ',signif(ci.ub,7),']\n'))
         cat('CI based on asymptotic approximation')
       }
 

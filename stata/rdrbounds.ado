@@ -2,7 +2,7 @@
 * RDRBOUNDS: Rosenbum bounds for randomization inference in RDD
 * Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ********************************************************************************
-* !version 3.0.1 2026-12-24
+* !version 3.1.0 2026-12-29
 
 version 13
 
@@ -37,7 +37,23 @@ program define rdrbounds, rclass sortpreserve
 	
 	local outvar "`1'"
 	local runv_aux "`2'"
-	marksample touse, novarlist
+	marksample touse
+    if `reps'<1 {
+        di as error "reps must be a positive integer"
+        exit 198
+    }
+    if "`fuzzy'"!="" markout `touse' `fuzzy'
+    if !inlist("`bound'","","lower","upper","both") {
+        di as error "bound option incorrectly specified"
+        exit 198
+    }
+    if "`prob'"!="" {
+        capture confirm number `prob'
+        if _rc {
+            confirm numeric variable `prob'
+            markout `touse' `prob'
+        }
+    }
 
 
 	quietly summarize `runv_aux' if `touse'
@@ -75,33 +91,30 @@ program define rdrbounds, rclass sortpreserve
 	
 	tempvar runvar
 	tempvar treatvar
-	tempvar probs prob_h prob_l
-	tempvar unobs_l 
-	tempvar unobs_h
+	tempvar probs adjusted original order candidate
 
 	qui gen double `runvar' = `runv_aux' - `cutoff'
 	qui gen double `treatvar' = `runvar' >= 0 if `runvar'!=.
 	
 	if "`prob'"!=""{
-		if `prob'>1 | `prob'<0{
-			di as error "prob has to be between 0 and 1"
-			exit 198
-		}
-		else {
-			qui gen double `probs' = `prob'
-		}
-	}
-	
-	
+        qui gen double `probs' = `prob' if `touse'
+        capture assert inrange(`probs',0,1) if `touse'
+        if _rc {
+            di as error "prob has to be between 0 and 1"
+            exit 198
+        }
+    }
+
 ********************************************************************************
 *** Default values	
 ********************************************************************************
 	
 	if "`wlist'"==""{
-		qui rdwinselect `runvar', wobs(5)
+		qui rdwinselect `runvar' if `touse', wobs(5)
 		mat Waux = r(results)
-		mat Wvec = Waux[,5]
-		forv i=1/10{
+		mat Wvec = Waux[1...,6]
+        local nwin = rowsof(Wvec)
+        forv i=1/`nwin'{
 			local wnext = Wvec[`i',1]
 			local wlist "`wlist' `wnext'"
 		}
@@ -115,7 +128,7 @@ program define rdrbounds, rclass sortpreserve
 	}
 	if "`gammalist'"!="" & "`expgamma'"==""{
 		foreach num of numlist `gammalist' {
-			local tmp = round(exp(`num'),.01)
+			local tmp = exp(`num')
 			local aux "`aux' `tmp'"
 		}
 		local gamma_list "`aux'"
@@ -125,9 +138,9 @@ program define rdrbounds, rclass sortpreserve
 		exit 198
 	}
 		
-	numlist "`gamma_list'"
+	numlist "`gamma_list'", range(>=1)
 	local num_gamma: word count `r(numlist)'
-	numlist "`wlist'"
+	numlist "`wlist'", range(>0)
 	local num_w: word count `r(numlist)'
 	
 	local col_step = 11									// for output display
@@ -156,20 +169,20 @@ program define rdrbounds, rclass sortpreserve
 		foreach w of numlist `wlist'{
 			
 			if "`prob'"==""{
-				qui sum `treatvar' if `runvar'>=-`w' & `runvar'<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
-				qui gen `probs' = r(mean)
+				qui sum `treatvar' if abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui gen double `probs' = r(mean)
 			}
 			
 			if "`evalat'"=="means"{
-				qui sum `runv_aux' if `treatvar'==1 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==1 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evalr = r(mean)
-				qui sum `runv_aux' if `treatvar'==0 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==0 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evall = r(mean)
 				local eval_opt "evall(`evall') evalr(`evalr')"
 			}
 		
 			qui rdrandinf `outvar' `runvar' if `touse', wl(-`w') wr(`w') bernoulli(`probs') reps(`reps') /*
-				*/ p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'
+				*/ p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt' seed(`seed')
 				
 			local pval = r(randpval)
 			mata: Q[1,`w_count']=`pval'
@@ -193,25 +206,25 @@ program define rdrbounds, rclass sortpreserve
 		foreach w of numlist `wlist'{
 		
 			if "`prob'"==""{
-				qui sum `treatvar' if `runvar'>=-`w' & `runvar'<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
-				qui gen `probs' = r(mean)
+				qui sum `treatvar' if abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui gen double `probs' = r(mean)
 			}
 			
 			if "`evalat'"=="means"{
-				qui sum `runv_aux' if `treatvar'==1 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==1 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evalr = r(mean)
-				qui sum `runv_aux' if `treatvar'==0 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==0 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evall = r(mean)
 				local eval_opt "evall(`evall') evalr(`evalr')"
 			}
 			
 			qui rdrandinf `outvar' `runvar' if `touse', wl(-`w') wr(`w') bernoulli(`probs') reps(`reps') ///
-				p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'
+				p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt' seed(`seed')
 			local pval = r(randpval)
 			mata: Q[1,`w_count']=`pval'
 			
 			qui rdrandinf `outvar' `runvar' if `touse', wl(-`w') wr(`w') reps(`reps') ///
-				p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'
+				p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt' seed(`seed')
 			local pval = r(randpval)
 			mata: Q[2,`w_count']=`pval'
 			local ++w_count
@@ -255,159 +268,67 @@ program define rdrbounds, rclass sortpreserve
 		foreach w of numlist `wlist'{
 		
 			if "`evalat'"=="means"{
-				qui sum `runv_aux' if `treatvar'==1 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==1 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evalr = r(mean)
-				qui sum `runv_aux' if `treatvar'==0 & abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
+				qui sum `runvar' if `treatvar'==0 & abs(float(`runvar'))<=float(`w') & `outvar'!=. & `runv_aux'!=. & `touse'
 				local evall = r(mean)
 				local eval_opt "evall(`evall') evalr(`evalr')"
 			}
 				
-			if "`ulist'"==""{
-				local min = 0
-				local step = 1
-				qui count if abs(`runvar')<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
-				local max = r(N)
-				local ulist `min'(`step')`max'
-			}
-			
-			if "`prob'"==""{
-				qui sum `treatvar' if `runvar'>=-`w' & `runvar'<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
-				local prob = r(mean)
-			}
-				
-			if "`bound'"==""|"`bound'"=="both"{
-
-				** Search over U vectors
-
-				local nrowsP = (`max'-`min')/`step'+1
-				mata: P = J(`nrowsP',2,.)
-				
-				preserve
-				qui keep if `runvar'>=-`w' & `runvar'<=`w' & `outvar'!=. & `runv_aux'!=. & `touse'
-				
-				local count_u = 1
-				foreach nu of numlist `ulist'{
-
-					qui {
-						gsort -`outvar'
-						gen `unobs_h' = _n<=`nu'
-						sort `outvar'
-						gen `unobs_l' = _n<=`nu'
-
-						gen `prob_h' = `ph'*`unobs_h' + `pl'*(1-`unobs_h')
-						gen `prob_l' = `ph'*`unobs_l' + `pl'*(1-`unobs_l')
-					}
-
-					if `fast_ranksum' {
-						qui rdrbounds_fast_ranksum `outvar' `runvar', bernoulli(`prob_l') reps(`reps') nulltau(`nulltau') seed(`seed')
-						local pval_l = r(p)
-						qui rdrbounds_fast_ranksum `outvar' `runvar', bernoulli(`prob_h') reps(`reps') nulltau(`nulltau') seed(`seed')
-						local pval_h = r(p)
-					}
-					else {
-						qui rdrandinf `outvar' `runvar', wl(-`w') wr(`w') bernoulli(`prob_l') reps(`reps') ///
-							p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt' seed(`seed')
-						local pval_l = r(randpval)
-						qui rdrandinf `outvar' `runvar', wl(-`w') wr(`w') bernoulli(`prob_h') reps(`reps') ///
-							p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'  seed(`seed')
-						local pval_h = r(randpval)
-					}
-
-					mata: P[`count_u',1]=`pval_l'
-					mata: P[`count_u',2]=`pval_h'
-					drop `unobs_l' `unobs_h' `prob_h' `prob_l'
-					
-					local ++count_u
-				}
-				
-				restore
-
-				** bounds
-				
-				mata: P=(Q[1,`w_count'],Q[1,`w_count']\P) 				// include p-values when ul=uh=0 in the matrix
-				mata: G`gamma_count'[1,`w_count']=min(P[.,1])
-				mata: G`gamma_count'[3,`w_count']=max(P[.,2])
-			}
-			
-			else if "`bound'"=="upper"{
-				
-				** Search over U vectors
-				
-				local nrowsP = (`max'-`min')/`step'+1
-				mata: P = J(`nrowsP',2,.)
-				
-				preserve
-				qui keep if `runvar'>=-`w' & `runvar'<=`w' `ifcond' `in'
-				
-				local count_u = 1
-				foreach nu of numlist `ulist'{
-
-					qui {
-						gsort -`outvar'
-						gen `unobs_h' = _n<=`nu'
-
-						gen `prob_h' = `ph'*`unobs_h' + `pl'*(1-`unobs_h')
-						
-						rdrandinf `outvar' `runvar', wl(-`w') wr(`w') bernoulli(`prob_h') reps(`reps') ///
-							p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'
-						local pval_h = r(randpval)
-					}
-
-					mata: P[`count_u',2]=`pval_h'
-					drop `unobs_h' `prob_h'
-					
-					local ++count_u
-				}
-				
-				restore
-
-				** bounds
-				
-				mata: P=(Q[1,`w_count'],Q[1,`w_count']\P) 				// include p-values when ul=uh=0 in the matrix
-				mata: G`gamma_count'[3,`w_count']=max(P[.,2])
-			}
-			
-			else if "`bound'"=="lower"{
-				
-				** Search over U vectors
-
-				local nrowsP = (`max'-`min')/`step'+1
-				mata: P = J(`nrowsP',2,.)
-				
-				preserve
-				qui keep if `runvar'>=-`w' & `runvar'<=`w' `ifcond' `in'
-				
-				local count_u = 1
-				foreach nu of numlist `ulist'{
-
-					qui {
-						sort `outvar'
-						gen `unobs_l' = _n<=`nu'
-
-						gen `prob_l' = `ph'*`unobs_l' + `pl'*(1-`unobs_l')
-						
-						rdrandinf `outvar' `runvar', wl(-`w') wr(`w') bernoulli(`prob_l') reps(`reps') ///
-							p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt'
-						local pval_l = r(randpval)
-					}
-
-					mata: P[`count_u',1]=`pval_l'
-					drop `unobs_l' `prob_l'
-					local ++count_u
-				}
-				
-				restore
-
-				** bounds
-				
-				mata: P=(Q[1,`w_count'],Q[1,`w_count']\P) 				// include p-values when ul=uh=0 in the matrix
-				mata: G`gamma_count'[1,`w_count']=min(P[.,1])
-			}
-			
-			else {
-				di as error "bound option incorrectly specified"
-				exit 198
-			}
+            preserve
+            qui keep if `touse' & abs(float(`runvar'))<=float(`w')
+            local n = _N
+            local counts "`ulist'"
+            if "`counts'"=="" local counts "0/`n'"
+            else {
+                capture numlist "`counts'", integer range(>=0 <=`n')
+                if _rc {
+                    di as error "ulist() must give integer counts within each window"
+                    exit 198
+                }
+            }
+            local target "`treatvar'"
+            if "`fuzzy'"!="" local target "`fuzzy'"
+            qui gen double `adjusted' = `outvar' - `nulltau'*`target'
+            qui gen long `original' = _n
+            sort `adjusted' `original'
+            qui gen long `order' = _n
+            sort `original'
+            qui gen double `candidate' = .
+            tempname base
+            mata: st_numscalar("`base'", Q[1,`w_count'])
+            local low = `base'
+            local high = `base'
+            if missing(`low') {
+                di as error "Undefined baseline p-value. Check probabilities or increase reps."
+                exit 498
+            }
+            foreach nu of numlist `counts' {
+                foreach side in left right {
+                    if "`side'"=="right" & (inlist(`nu',0,`n') | `gamma'==1) continue
+                    if "`side'"=="left" qui replace `candidate' = cond(`order'<=`nu',`ph',`pl')
+                    else qui replace `candidate' = cond(`order'>`n'-`nu',`ph',`pl')
+                    if `fast_ranksum' {
+                        qui rdrbounds_fast_ranksum `outvar' `runvar', bernoulli(`candidate') reps(`reps') nulltau(`nulltau') seed(`seed')
+                        local pv = r(p)
+                    }
+                    else {
+                        qui rdrandinf `outvar' `runvar', wl(-`w') wr(`w') bernoulli(`candidate') reps(`reps') ///
+                            p(`p') nulltau(`nulltau') `stat_opt' `eval_opt' `kernel_opt' `fuzzy_opt' seed(`seed')
+                        local pv = r(randpval)
+                    }
+                    if missing(`pv') {
+                        di as error "Undefined randomization p-value. Check probabilities or increase reps."
+                        exit 498
+                    }
+                    local low = min(`low',`pv')
+                    local high = max(`high',`pv')
+                }
+                if `gamma'==1 continue, break
+            }
+            restore
+            mata: G`gamma_count'[1,`w_count']=`low'
+            mata: G`gamma_count'[3,`w_count']=`high'
 			local ++w_count
 		}
 		
