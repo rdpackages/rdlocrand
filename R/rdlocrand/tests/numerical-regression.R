@@ -192,4 +192,28 @@ at.cap <- quiet(rdrandinf(R, R, wl = -3, wr = 2, reps = 20, interfci = .1))
 extra <- quiet(rdrandinf(R, R, wl = -3, wr = 2, reps = 1000, interfci = .1))
 equal(extra$p.value, at.cap$p.value)
 equal(extra$interf.ci, at.cap$interf.ci)
+
+# The default grid of null effects follows the scale of the outcome and covers
+# the confidence level.
+set.seed(12)
+R <- seq(-1, .99, .01)
+D <- as.numeric(R >= 0)
+Y <- D/2 + rnorm(200)
+alphas <- c(.05, .01)
+half <- sapply(alphas, function(alpha) {
+  ref <- NULL
+  for (unit in c(1, .01, .001, 1.3e-7)) {
+    out <- quiet(rdsensitivity(Y*unit, R, wlist = 1, ci = c(-1, 1), ci_alpha = alpha,
+                               reps = 200, nodraw = TRUE))
+    fit <- summary(lm(I(Y*unit) ~ D))$coefficients[2, 1:2]
+    z <- max(1.96,qnorm(1-alpha/2))
+    expected <- fit[1]+seq(-1,1,length.out=11)*z*fit[2]
+    equal(out$tlist/unit,expected/unit)
+    stopifnot(all(is.finite(out$ci)))
+    if (is.null(ref)) ref <- out$ci
+    equal(out$ci/unit, ref)
+  }
+  diff(ref[1, ])
+})
+stopifnot(half[2] > half[1])
 cat('Numerical regression checks passed.\n')

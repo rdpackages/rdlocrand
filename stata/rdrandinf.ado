@@ -2,7 +2,7 @@
 * RDRANDINF: randomization inference in RD designs
 * Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ********************************************************************************
-* !version 3.0.1 2026-12-24
+* !version 3.1.0 2026-12-29
 
 version 13
 
@@ -29,7 +29,7 @@ program define rdrandinf, rclass sortpreserve
 													 seed(integer 666)           ///
 													 COVariates(namelist)        ///
 													 obsmin(numlist max=1)       ///
-													 wmin(numlist max=1)         ///
+													 wmin(numlist max=2)         ///
 													 wobs(numlist max=1)         ///
 													 wstep(numlist max=1)        ///
 													 WASYMmetric                 ///
@@ -61,7 +61,15 @@ program define rdrandinf, rclass sortpreserve
 	tempvar Y_adj
 	tempfile permbase
 	
+    if `reps'<1 {
+        di as error "reps must be a positive integer"
+        exit 198
+    }
 	marksample touse, novarlist
+    if "`fuzzy'"!="" {
+        gettoken endogenous method : fuzzy
+        markout `touse' `endogenous'
+    }
 	if "`bernoulli'"!="" markout `touse' `bernoulli'
 
 		
@@ -82,7 +90,7 @@ program define rdrandinf, rclass sortpreserve
 		exit 198
 	}
 	else {
-		local seed c(seed)
+		local seed -1
 	}
 			
 	quietly summarize `r' if `Y'!=. & `touse'
@@ -109,20 +117,24 @@ program define rdrandinf, rclass sortpreserve
 				exit 198
 			}
 		}
-		if "`statistic'"!="ttest"&"`statistic'"!=""&"`statistic'"!="diffmeans"{
+		if "`kernel'"!="uniform" & "`statistic'"!="ttest"&"`statistic'"!=""&"`statistic'"!="diffmeans"{
 			di as error "kernel only allowed for diffmeans"
 			exit 198
 		}
 	}
 	
 	if "`ci'"!=""{
+        if "`statistic'"=="all" {
+            di as error "Select one test statistic for confidence interval inversion"
+            exit 198
+        }
 		gettoken ci_level ci_tlist: ci
 		capture confirm number `ci_level'
 		if _rc{
 			di as error "ci level incorrectly specified"
 			exit 198
 		}
-		if `ci_level'<0|`ci_level'>1{
+		if `ci_level'<=0|`ci_level'>=1{
 			di as error "ci level must be in (0,1)"
 			exit 198
 		}
@@ -223,11 +235,11 @@ program define rdrandinf, rclass sortpreserve
 			
 			if "`quietly'"==""{
 				rdwinselect `r' `covariates' if `touse', c(`cutoff') `obsmin_opt' `obsstep_opt' `wmin_opt' `wstep_opt' `wasymmetric' `wmasspoints' ///
-					`wobs_opt' `nwindows_opt' `rdwstat_opt' p(`p') vce(`vce') nowarn `approximate_opt' reps(`rdwreps') `level_opt' `dropmissing' `plot_opt' `graph_opt'
+					`wobs_opt' `nwindows_opt' `rdwstat_opt' p(`p') vce(`vce') nowarn `approximate_opt' reps(`rdwreps') seed(`seed') `level_opt' `dropmissing' `plot_opt' `graph_opt'
 			}
 			else {
 				qui rdwinselect `r' `covariates' if `touse', c(`cutoff') `obsmin_opt' `obsstep_opt' `wmin_opt' `wstep_opt' `wasymmetric' `wmasspoints' ///
-					`wobs_opt' `nwindows_opt' `rdwstat_opt' p(`p') vce(`vce') nowarn `approximate_opt' reps(`rdwreps') `level_opt' `dropmissing' `plot_opt' `graph_opt'
+					`wobs_opt' `nwindows_opt' `rdwstat_opt' p(`p') vce(`vce') nowarn `approximate_opt' reps(`rdwreps') seed(`seed') `level_opt' `dropmissing' `plot_opt' `graph_opt'
 			}	
             if `"`r(p_warning)'"'!="" local poly_warning `"Window selection: `r(p_warning)'"'
 			if r(w_left)==. | r(w_right)==.{
@@ -237,6 +249,7 @@ program define rdrandinf, rclass sortpreserve
 			
 			local wl = r(w_left)
 			local wr = r(w_right)
+            if `seed'>=0 set seed `seed'
 			local wselect "rdwinselect"
 		}
 		else{
@@ -289,6 +302,10 @@ program define rdrandinf, rclass sortpreserve
 	local n_right = r(N)
 	qui count if `inwindow' & `tr'==0 & `r'!=. & `Y'!=. & `touse'
 	local n_left = r(N)
+    if !`n_left' | !`n_right' {
+        di as error "Window must contain observations on both sides of the cutoff"
+        exit 198
+    }
 	qui sum `Y' if `inwindow' & `tr'==1 & `r'!=. & `Y'!=. & `touse'
 	local m_right = r(mean)
 	local s_right = r(sd)
@@ -459,6 +476,7 @@ program define rdrandinf, rclass sortpreserve
                 }
                 numlist "`ci_tlist'", sort
                 local poly_grid "`r(numlist)'"
+                local poly_grid : list uniq poly_grid
                 local ng: word count `poly_grid'
                 tempname poly_p poly_t
                 mat `poly_p' = J(1,`ng',.)
@@ -471,6 +489,9 @@ program define rdrandinf, rclass sortpreserve
                     mat `poly_t'[1,`j'] = `tau'
                     local ++j
                 }
+                local edge = inrange(`poly_p'[1,1],`ci_level',1) | inrange(`poly_p'[1,`ng'],`ci_level',1)
+                if `edge' di as error "Warning: confidence set reaches a grid endpoint. Consider a wider grid."
+                return scalar ci_boundary = `edge'
                 mata: rdlocrand_confint(st_matrix("`poly_p'"),`ci_level',st_matrix("`poly_t'"))
             }
         }
@@ -654,33 +675,21 @@ program define rdrandinf, rclass sortpreserve
 
 		if "`bernoulli'"==""{
 			local assimech "fixed margins"
-			local saving_opt ""
-			if `interfci'>0{
-				local saving_opt "saving(`permbase')"
-			}
-			qui permute `tr' `stat_list', reps(`reps') nodots nowarn `saving_opt': ///
-					rdrandinf_model `Y_adj_null' `tr', stat(`stat_permute') `kwrd_opt' `fuzzy_cond'
-			
-			di as text "Randomization-based test complete."
-
-			if "`statistic'"=="all"{
-				matrix aux1 = r(p)
-				if aux1[1,1]==.{
-					mat aux1 = r(p_twosided)
-				}
-				matrix aux2 = (`obs_stat1',`obs_stat2',`obs_stat3')
-			}
-			else {
-				matrix aux = r(p)
-				if aux[1,1]==.{
-					mat aux = r(p_twosided)
-				}
-				mat aux2 = r(b)
-				local randp = aux[1,1]
-			}
-		}	
-		
-		else {
+            qui permute `tr' `stat_list', reps(`reps') nodots nowarn saving(`permbase', double): ///
+                rdrandinf_model `Y_adj_null' `tr', stat(`stat_permute') `kwrd_opt' `fuzzy_cond'
+            mat aux2 = r(b)
+            qui rdlocrand_randp using "`permbase'", observed(aux2) interfci(`interfci')
+            mat aux1 = r(p)
+            if "`statistic'"!="all" local randp = aux1[1,1]
+            if `interfci'>0 {
+                tempname quantiles
+                matrix `quantiles' = r(quantiles)
+                local k1 = `quantiles'[1,1]
+                local k2 = `quantiles'[1,2]
+            }
+            di as text "Randomization-based test complete."
+        }
+        else {
 			local assimech "    bernoulli"
 			tempvar assign
 			tempname draws observed pv quantiles
@@ -728,19 +737,6 @@ program define rdrandinf, rclass sortpreserve
 	}
 
 	restore
-	
-	if "`fuzzy_stat'"!="tsls"{
-		if `interfci'>0 & "`bernoulli'"==""{
-			preserve
-			qui use `permbase', clear
-				local qlow = 100*`interfci'/2
-				local qhigh = 100*(1-`interfci'/2)
-				_pctile stat, p(`qlow' `qhigh')
-				local k1=r(r1)
-				local k2=r(r2)
-			restore
-		}
-	}
 	
 ********************************************************************************
 *** Display results
@@ -829,17 +825,21 @@ program define rdrandinf, rclass sortpreserve
 			di "Calculating confidence interval..."
 			local wlength_r = `wr' - `cutoff'
 			local wlength_l = `wl' - `cutoff'
-			qui rdsensitivity `Y' `runvar', p(`p') wlist(`wlength_r') wlist_left(`wlength_l') `stat_opt_ci' `fuzzy_cond_ci' `tlist_opt' ci(`wlength_l' `wlength_r') ci_alpha(`ci_level') nodraw reps(`reps') kernel(`kernel') seed(`seed') vce(`vce')
+			if "`bernoulli'"!="" local be_opt "bernoulli(`bernoulli')"
+            qui rdsensitivity `Y' `runvar' if `touse', `be_opt' p(`p') wlist(`wlength_r') wlist_left(`wlength_l') `stat_opt_ci' `fuzzy_cond_ci' `tlist_opt' ci(`wlength_l' `wlength_r') ci_alpha(`ci_level') nodraw reps(`reps') kernel(`kernel') seed(`seed') vce(`vce')
+            local edge = r(ci_boundary)
+            if `edge' di as error "Warning: confidence set reaches a grid endpoint. Consider a wider grid."
+            return scalar ci_boundary = `edge'
 			mat CI = r(CI)
 			di as text _newline "Confidence interval for w = [" as res %9.3f `wl' _c as text " , " as res %9.3f `wr' as text "]" _newline
 			di as text "{hline 18}{c TT}{hline 23}"
 			di as text "{ralign 18:Statistic}{c |}" 		_col(16) "   [" (1-`ci_level')*100 "% Conf. Interval]"
 			di as text "{hline 18}{c +}{hline 23}"
-			di as text "{ralign 18:`statdisp'}{c |}" 		_col(22) as res %9.3f CI[1,1] _col(34) as res %9.3f CI[1,2]
+			di as text "{ralign 18:`statdisp'}{c |}" 		_col(22) as res %11.6g CI[1,1] _col(34) as res %11.6g CI[1,2]
 			if rowsof(CI)>1{
 				local jmax = rowsof(CI)
 				forvalues j = 2/`jmax'{
-					di as text _col(19) "{c |}" _col(22) as res %9.3f CI[`j',1] _col(34) as res %9.3f CI[`j',2]
+					di as text _col(19) "{c |}" _col(22) as res %11.6g CI[`j',1] _col(34) as res %11.6g CI[`j',2]
 				}
 			}
 			di as text "{hline 18}{c BT}{hline 23}"

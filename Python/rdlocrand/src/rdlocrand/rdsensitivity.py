@@ -3,8 +3,8 @@
 
 import numpy as np
 from rdlocrand.rdlocrand_fun import rdlocrand_inference
-import statsmodels.api as sm
-from linearmodels import IV2SLS
+import warnings
+from scipy.stats import norm
 from rdlocrand.rdwinselect import rdwinselect
 from rdlocrand.rdrandinf import rdrandinf
 from rdlocrand.rdlocrand_fun import find_CI, rdlocrand_preserve_rng
@@ -14,7 +14,7 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
                    tlist=None, statistic='diffmeans', p=0,
                     evalat='cutoff', kernel='uniform', fuzzy=None,
                     ci=None, ci_alpha=0.05, reps=1000, seed=666, 
-                    nodraw=False, quietly=False, vce='HC3'):
+                    nodraw=False, quietly=False, vce='HC3', bernoulli=None):
     
     """
     Sensitivity analysis for RD designs under local randomization
@@ -63,16 +63,20 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
         The RD cutoff (default is 0).
     wlist : array-like, optional
         The list of windows to the right of the cutoff. By default, the program
-        constructs 10 windows around the cutoff with 5 observations each.
+        starts with at least 10 observations per side and adds at least 5
+        per side at each step, for up to 10 windows.
     wlist_left : array-like, optional
         The list of windows to the left of the cutoff. If not specified, the
         windows are constructed symmetrically around the cutoff based on
         ``wlist``.
     tlist : array-like, optional
-        The list of treatment-effect values under the null to be evaluated. By
-        default, the program uses ten evenly spaced points within the asymptotic
-        confidence interval for a constant treatment effect in the smallest
-        window.
+        By default, 11 unrounded values span the first window's OLS or
+        two-stage least squares estimate plus or minus the conventional
+        standard error times the larger of 1.96 and the requested normal
+        critical value. Supply a wider grid if an endpoint is accepted.
+    bernoulli : array-like, optional
+        Individual assignment probabilities for Bernoulli randomization.
+        Without these, randomization uses fixed treatment counts.
     statistic : str, optional
         The randomization test statistic to be used. Allowed options are
         'diffmeans' (difference in means statistic), 'ksmirnov'
@@ -177,12 +181,19 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
     if ci is not None and len(ci) != 2:
         raise ValueError('Need to specify wleft and wright in CI option')
 
-    data = np.column_stack((Y, R) if fuzzy is None else (Y, R, fuzzy))
+    if not np.isscalar(ci_alpha) or not 0 < ci_alpha < 1:
+        raise ValueError('ci_alpha must be strictly between 0 and 1')
+    if tlist is not None and (not tlist.size or not np.isfinite(tlist).all()):
+        raise ValueError('tlist must contain finite values')
+    if bernoulli is not None and np.ndim(bernoulli) == 0:
+        bernoulli = np.full(len(R), bernoulli)
+    data = np.column_stack([v for v in (Y, R, fuzzy, bernoulli) if v is not None])
     data = data[~np.isnan(data).any(axis=1)]
-    Y = data[:, 0]
-    R = data[:, 1]
+    Y, R = data[:, 0], data[:, 1]
     if fuzzy is not None:
         fuzzy = data[:, 2]
+    if bernoulli is not None:
+        bernoulli = data[:, -1]
 
     Rc = R - cutoff
     D = (Rc >= 0).astype(float)
@@ -209,35 +220,38 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
             wlist_left = wlist_left - cutoff
 
     wnum = len(wlist)
+    if not wnum or not np.isfinite([wlist, wlist_left]).all():
+        raise ValueError('Window endpoints must be finite')
+    if ci is not None:
+        matches = np.flatnonzero(
+            np.isclose(wlist_left, ci[0]-cutoff, rtol=1e-12, atol=1e-12) &
+            np.isclose(wlist, ci[1]-cutoff, rtol=1e-12, atol=1e-12))
+        if not matches.size:
+            raise ValueError('Window specified in ci not in wlist')
+        col = matches[0]
 
     ###############################################################################
     # Default tau list
     ###############################################################################
 
     if tlist is None:
-        D = (Rc >= 0).astype(int)
-        wfirst = max(wlist[0], abs(wlist_left[0]))
-        if fuzzy is None:
-            Yaux = Y[np.abs(Rc) <= wfirst]
-            Daux = D[np.abs(Rc) <= wfirst]
-            model = sm.OLS(Yaux, sm.add_constant(Daux))
-            results = model.fit()
-            ci_lb = round(results.params[1] - 1.96 * np.sqrt(results.cov_params()[1, 1]), 2)
-            ci_ub = round(results.params[1] + 1.96 * np.sqrt(results.cov_params()[1, 1]), 2)
-        else:
-            Yaux = Y[np.abs(Rc) <= wfirst]
-            Daux = D[np.abs(Rc) <= wfirst]
-            Taux = fuzzy[np.abs(Rc) <= wfirst]
-            model = IV2SLS(dependent = Yaux, 
-                            exog = np.ones(len(Yaux)),
-                            endog = Taux,
-                            instruments = Daux)
-            instrument_results = model.fit(cov_type = 'robust')
-            ci_lb = round(instrument_results.params.iloc[1] - 1.96 * instrument_results.std_errors.iloc[1], 2)
-            ci_ub = round(instrument_results.params.iloc[1] + 1.96 * instrument_results.std_errors.iloc[1], 2)
-
-        wstep = round((ci_ub - ci_lb) / 10, 2)
-        tlist = np.arange(ci_lb, ci_ub + wstep, wstep)
+        first = ((np.round(Rc, 8) >= np.round(wlist_left[0], 8)) &
+                 (np.round(Rc, 8) <= np.round(wlist[0], 8)))
+        y, d = Y[first], D[first].astype(bool)
+        n1, n0 = d.sum(), (~d).sum()
+        if not n0 or not n1 or len(y) <= 2:
+            raise ValueError('Too few observations to construct the default grid. Supply tlist.')
+        # With one binary instrument the IV slope is a ratio of mean differences.
+        treatment = d.astype(float) if fuzzy is None else fuzzy[first]
+        stage = treatment[d].mean() - treatment[~d].mean()
+        if not np.isfinite(stage) or stage == 0:
+            raise ValueError('No first-stage difference. Supply tlist for Anderson-Rubin tests.')
+        center = (y[d].mean() - y[~d].mean()) / stage
+        se = np.std(y - center*treatment, ddof=2) * np.sqrt(1/n0 + 1/n1) / abs(stage)
+        radius = max(1.96, norm.isf(ci_alpha / 2)) * se
+        tlist = center + radius * (np.arange(-5, 6) / 5)
+        if not np.isfinite(tlist).all() or np.any(np.diff(tlist) <= 0):
+            raise ValueError('Cannot construct a nondegenerate grid. Supply tlist explicitly.')
 
     ###############################################################################
     # Sensitivity analysis
@@ -264,7 +278,7 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
 
             aux = rdrandinf(Y, Rc, wl=wleft, wr=wright, p=p, reps=reps, nulltau=t,
                                statistic=statistic, kernel=kernel, evall=evall, evalr=evalr,
-                               fuzzy=fuzzy, vce=vce, seed=seed, quietly=True)
+                               fuzzy=fuzzy, vce=vce, seed=seed, quietly=True, bernoulli=bernoulli)
             results[row, w] = aux['asy.pvalue' if p > 0 else 'p.value']
 
     if not quietly:
@@ -276,17 +290,8 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
 
     conf_int = None
     if ci is not None:
-        ci_window_l = ci[0] - cutoff
-        ci_window_r = ci[1] - cutoff
+        conf_int = find_CI(results[:, col], ci_alpha, tlist)
 
-        if np.isin(ci_window_r, wlist) and np.isin(ci_window_l, wlist_left):
-            col = np.where(wlist == ci_window_r)[0][0]
-            aux = results[:, col]
-
-            conf_int = find_CI(aux, ci_alpha, tlist)
-        else:
-            raise ValueError('Window specified in ci not in wlist')
-        
     ###############################################################################
     # Output
     ###############################################################################
@@ -304,10 +309,12 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
             print('Need a window grid to draw plot')
         elif results.shape[0] == 1:
             print('Need a tau grid to draw plot')
+        elif np.any(np.diff(wlist_orig) <= 0):
+            warnings.warn('Plot requires increasing right endpoints. Returning results without a plot.')
         else:
             import matplotlib.pyplot as plt
 
-            X, Y = np.meshgrid(wlist, tlist)
+            X, Y = np.meshgrid(wlist_orig, tlist)
             plt.contourf(X, Y, results, levels=np.arange(0, 1.01, 0.01), cmap='gray')
             plt.xlabel('window')
             plt.ylabel('treatment effect')

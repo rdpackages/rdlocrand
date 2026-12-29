@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 3.0 04Oct2026}{...}
+{* *! version 3.1.0 29Dec2026}{...}
 {viewerjumpto "Syntax" "rdrandinf##syntax"}{...}
 {viewerjumpto "Description" "rdrandinf##description"}{...}
 {viewerjumpto "Options" "rdrandinf##options"}{...}
@@ -128,7 +128,7 @@ Default is {cmd:nulltau(0)}.{p_end}
 
 {p 4 8}{cmd:dscale(}{it:#}{cmd:)} specifies the fraction of the standard deviation of the outcome variable for the control group used as the alternative hypothesis for asymptotic power calculation. Default is {cmd:dscale(.5)}.{p_end}
 
-{p 4 8}{cmd:ci(}{it:alpha [tlist]}{cmd:)} calculates a confidence interval for the treatment effect. {it:alpha} specifies the significance level (typically 0.05 or 0.01); {it:tlist} specifies a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At {cmd:p(0)}, test inversion uses {help rdsensitivity:rdsensitivity}. Use a sufficiently wide grid to avoid truncating the confidence set.{p_end}
+{p 4 8}{cmd:ci(}{it:alpha [tlist]}{cmd:)} calculates a confidence interval for the treatment effect. {it:alpha} specifies the significance level (typically 0.05 or 0.01); {it:tlist} specifies a treatment-effect grid. TSLS uses normal intervals. Polynomial sharp-design mean contrasts use normal intervals unless a grid is supplied. Other cases invert tests over a grid; polynomial fuzzy Anderson-Rubin requires an explicit grid. At {cmd:p(0)}, test inversion uses {help rdsensitivity:rdsensitivity}. Inversion uses the same Bernoulli probabilities when supplied. The default grid has 11 unrounded points. Widen it if an endpoint is accepted. Grid inversion stores this indicator in {cmd:r(ci_boundary)}.{p_end}
 
 {p 4 8}{cmd:{opt interf:ci}(}{it:#}{cmd:)} sets the significance level (alpha) for Rosenbaum's confidence interval under arbitrary interference between units.{p_end}
 

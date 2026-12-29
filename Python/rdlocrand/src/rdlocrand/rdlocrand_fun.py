@@ -138,7 +138,7 @@ def rdrandinf_model(Y, D, statistic, pvalue=False, kweights=None, endogtr=None, 
     except: lenY = 1
     Y = np.array(Y).reshape(lenY,-1)
    
-    if statistic == 'ttest' or statistic == 'diffmeans':
+    if statistic in ('ttest', 'diffmeans', 'ar'):
         if np.all(kweights == 1):
             Y1 = Y[D == 1]
             Y0 = Y[D == 0]
@@ -224,17 +224,6 @@ def rdrandinf_model(Y, D, statistic, pvalue=False, kweights=None, endogtr=None, 
             else:
                 asy_power = np.array([np.nan, np.nan, np.nan])
     
-    elif statistic == 'ar':
-        stat = np.mean(Y[D == 1], axis=0) - np.mean(Y[D == 0], axis=0)
-        if pvalue:
-            se = np.sqrt(np.var(Y[D == 1], axis=0, ddof=1) / n1 + np.var(Y[D == 0], axis=0, ddof=1) / n0)
-            t_stat = stat / se
-            asy_pval = 2 * norm.cdf(-np.abs(t_stat))
-            if delta is not None:
-                asy_power = 1 - norm.cdf(1.96 - delta / se) + norm.cdf(-1.96 - delta / se)
-            else:
-                asy_power = np.nan
-    
     elif statistic == 'wald':
         fs = sm.OLS(endogtr, sm.add_constant(D)).fit()
         rf = sm.OLS(Y, sm.add_constant(D)).fit()
@@ -302,14 +291,14 @@ def hotelT2(X, D):
     X0 = X[D == 0, :]
     X1bar = np.mean(X1, axis=0)
     X0bar = np.mean(X0, axis=0)
-    S1 = np.cov(X1.T)
-    S0 = np.cov(X0.T)
+    S1 = np.atleast_2d(np.cov(X1.T))
+    S0 = np.atleast_2d(np.cov(X0.T))
     Spool = (S1 * (n1 - 1) + S0 * (n0 - 1)) / (n - 2)
     SpoolInv = np.linalg.inv(Spool)
 
     T2 = (n0 * n1 / n) * np.dot(np.dot((X1bar - X0bar).T, SpoolInv), (X1bar - X0bar))
     Fstat = ((n - p - 1) / ((n - 2) * p)) * T2
-    pval = 1 - f.cdf(Fstat, p, n - 1 - p)
+    pval = f.sf(Fstat, p, n - 1 - p)
 
     output = {'statistic': float(T2), 'Fstat': float(Fstat), 'p.value': float(pval)}
 
@@ -336,7 +325,8 @@ def findwobs(wobs, nwin, posl, posr, R, dups):
     wlist_right = []
     poslist_right = []
 
-    while (win <= nwin_mp) and (wobs < max(posl, Nt - (posr - Nc - 1))):
+    wlength_left = wlength_right = None
+    while (win <= nwin_mp) and (wobs <= max(posl, Nt - (posr - Nc - 1))):
 
         poslold = posl
         posrold = posr
@@ -386,7 +376,7 @@ def findwobs_sym(wobs, nwin, posl, posr, R, dups):
     wlist = []
     win = 1
 
-    while (win <= nwin) and (wobs < min(posl, Nt - (posr - Nc - 1))):
+    while (win <= nwin) and (wobs <= min(posl, Nt - (posr - Nc - 1))):
 
         poslold = posl
         posrold = posr
@@ -406,6 +396,8 @@ def findwobs_sym(wobs, nwin, posl, posr, R, dups):
         wlength = max(-R[posl-1], R[posr-1])
         wlist.append(wlength)
 
+        if posl == 1 or posr == N:
+            break
         posl = max(posl - dups[posl-1], 1)
         posr = min(posr + dups[posr-1], N)
         win += 1
@@ -418,7 +410,9 @@ def findwobs_sym(wobs, nwin, posl, posr, R, dups):
 
 def find_CI(pvals, alpha, tlist):
     pvals, tlist = np.asarray(pvals), np.asarray(tlist)
-    accepted = np.flatnonzero(pvals >= alpha)
+    accepted = np.flatnonzero(np.isfinite(pvals) & (pvals >= alpha))
+    if 0 in accepted or len(tlist)-1 in accepted:
+        warnings.warn('Confidence set reaches a grid endpoint. Consider a wider grid.', stacklevel=2)
     if len(accepted) == 0:
         return np.full((1, 2), np.nan)
     groups = np.split(accepted, np.flatnonzero(np.diff(accepted) != 1)+1)

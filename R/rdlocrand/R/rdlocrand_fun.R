@@ -1,6 +1,6 @@
 #################################################################
 # Auxiliary functions for rdlocrand
-# !version 3.0.1 24-Dec-2026
+# !version 3.1.0 29-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 #################################################################
 
@@ -101,10 +101,10 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
 
   Y <- as.matrix(Y)
 
-  if (statistic=='ttest'|statistic=='diffmeans'){
+  if (statistic %in% c('ttest','diffmeans','ar')){
     if (all(kweights==1)){
-      Y1 <- t(Y[D==1,])
-      Y0 <- t(Y[D==0,])
+      Y1 <- t(Y[D==1,,drop=FALSE])
+      Y0 <- t(Y[D==0,,drop=FALSE])
       M1 <- rowMeans(Y1)
       M0 <- rowMeans(Y0)
       stat <- M1-M0
@@ -207,18 +207,6 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
     }
   }
 
-  if (statistic=='ar'){
-    stat = mean(Y[D==1])-mean(Y[D==0])
-    if (pvalue==TRUE){
-      se <- sqrt(var(Y[D==1])/n1+var(Y[D==0])/n0)
-      t.stat <- stat/se
-      asy.pval <- 2*pnorm(-abs(t.stat))
-      if (!is.null(delta)){
-        asy.power <- 1-pnorm(1.96-delta/se)+pnorm(-1.96-delta/se)
-      } else {asy.power <- NA}
-    }
-  }
-
   if (statistic=='wald'){
     fs <- lm(endogtr ~ D)
     rf <- lm(Y ~ D)
@@ -298,10 +286,10 @@ hotelT2 <- function(X,D) {
   n0 <- n - n1
   p <- ncol(X)
 
-  X1 <- X[D==1,]
-  X0 <- X[D==0,]
-  X1bar <- as.matrix(colMeans(X[D==1,]))
-  X0bar <- as.matrix(colMeans(X[D==0,]))
+  X1 <- X[D==1,,drop=FALSE]
+  X0 <- X[D==0,,drop=FALSE]
+  X1bar <- as.matrix(colMeans(X1))
+  X0bar <- as.matrix(colMeans(X0))
   S1 <- cov(X1)
   S0 <- cov(X0)
   Spool <- (S1*(n1-1)+S0*(n0-1))/(n-2)
@@ -309,7 +297,7 @@ hotelT2 <- function(X,D) {
 
   T2 <- (n0*n1/n)*t(X1bar-X0bar)%*%SpoolInv%*%(X1bar-X0bar)
   Fstat <- ((n-p-1)/((n-2)*p))*T2
-  pval <- 1-pf(Fstat,p,n-1-p)
+  pval <- pf(Fstat,p,n-1-p,lower.tail=FALSE)
 
   output <- list(statistic = as.numeric(T2),Fstat = as.numeric(Fstat),p.value = as.numeric(pval))
   names(output) <- c('statistic','Fstat','p.value')
@@ -339,8 +327,8 @@ findwobs <- function(wobs,nwin,posl,posr,R,dups){
   wlist_right <- vector("list", nwin_mp)
   poslist_right <- vector("list", nwin_mp)
 
-  #while(win<=nwin & wobs<min(posl,Nt-(posr-Nc-1))){
-  while(win<=nwin_mp & wobs<max(posl,Nt-(posr-Nc-1))){
+  wlength_left <- wlength_right <- NULL
+  while(win<=nwin_mp && wobs<=max(posl,Nt-(posr-Nc-1))){
 
     poslold <- posl
     posrold <- posr
@@ -405,7 +393,7 @@ findwobs_sym <- function(wobs,nwin,posl,posr,R,dups){
   wlist <- vector("list", nwin)
   win <- 1
 
-  while(win<=nwin & wobs<min(posl,Nt-(posr-Nc-1))){
+  while(win<=nwin && wobs<=min(posl,Nt-(posr-Nc-1))){
 
     poslold <- posl
     posrold <- posr
@@ -428,6 +416,10 @@ findwobs_sym <- function(wobs,nwin,posl,posr,R,dups){
 
     wlength <- max(-R[posl],R[posr])
     wlist[[win]] <- wlength
+    if (posl==1 || posr==N){
+      win <- win+1
+      break
+    }
 
     posl <- max(posl - dups[posl],1)
     posr <- min(posr + dups[posr],N)
@@ -451,16 +443,13 @@ findwobs_sym <- function(wobs,nwin,posl,posr,R,dups){
 #################################################################
 
 find_CI <- function(pvals,alpha,tlist){
-  if(all(pvals>=alpha)){
-    CI <- matrix(c(tlist[1],tlist[length(tlist)]),nrow=1,ncol=2)
-  } else if(all(pvals<alpha)){
-    CI <- matrix(NA,nrow=1,ncol=2)
-  } else{
-    whichvec <- which(pvals>=alpha)
-    breaks <- c(0,which(diff(whichvec)!=1),length(whichvec))
-    indexmat <- cbind(whichvec[breaks[-length(breaks)]+1],whichvec[breaks[-1]])
-    CI <- t(apply(indexmat,1,function(x) tlist[x]))
-  }
+  accepted <- is.finite(pvals) & pvals>=alpha
+  if (accepted[1] || accepted[length(accepted)])
+    warning('Confidence set reaches a grid endpoint. Consider a wider grid.', call.=FALSE)
+  whichvec <- which(accepted)
+  if (!length(whichvec)) return(matrix(NA_real_,1,2))
+  breaks <- c(0,which(diff(whichvec)!=1),length(whichvec))
+  CI <- cbind(tlist[whichvec[breaks[-length(breaks)]+1]], tlist[whichvec[breaks[-1]]])
   return(CI)
 }
 

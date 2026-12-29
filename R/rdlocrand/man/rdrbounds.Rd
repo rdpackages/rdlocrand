@@ -51,7 +51,7 @@ rdrbounds(
 
 \item{nulltau}{the value of the treatment effect under the null hypothesis. Default is 0.}
 
-\item{prob}{the probabilities of treatment for each unit when the assignment mechanism is a Bernoulli trial. This option should be specified as a vector of length equal to the length of the outcome and running variables.}
+\item{prob}{the probabilities of treatment for each unit when the assignment mechanism is a Bernoulli trial. Supply a scalar or one probability per observation.}
 
 \item{fmpval}{reports the p-value under fixed margins randomization, in addition to the p-value under Bernoulli trials.}
 
@@ -79,6 +79,10 @@ included when \code{bound = "upper"} or \code{bound = "both"}.}
  local randomized experiment, as suggested by Rosenbaum (2002).
 }
 \details{
+Each window's bounds include the baseline and the simulated two-sided p-values
+for high probabilities assigned to either end of the null-adjusted outcome
+ranking. Ties follow input order. These are extrema over the evaluated assignments.
+
 Polynomial adjustment is unavailable for Rosenbaum bounds. A positive p is
 replaced by \code{p = 0} and a warning is issued at the end. The bounds are computed
 without polynomial adjustment.

@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 3.0 04Oct2026}{...}
+{* *! version 3.1.0 29Dec2026}{...}
 {viewerjumpto "Syntax" "rdrbounds##syntax"}{...}
 {viewerjumpto "Description" "rdrbounds##description"}{...}
 {viewerjumpto "Options" "rdrbounds##options"}{...}
@@ -70,7 +70,7 @@ Default is {cmd:cutoff(0)}.{p_end}
 {dlgtab:Bounds}
 
 {p 4 8}{cmd:ulist(}{it:#}{cmd:)} specifies the list of vectors of the unobserved confounder to be evaluated.
-Default is all vectors with ones in the first k positions and zeros in the remaining positions.{p_end}
+By default, each window uses all counts from zero to its sample size. High probabilities are assigned to either end of the null-adjusted outcome ranking, breaking ties in input order. The reported bounds are the minimum and maximum simulated two-sided p-values over these configurations and the baseline.{p_end}
 
 {p 4 8}{cmd:wlist(}{it:#}{cmd:)} specifies the list of window lengths to be evaluated.
 By default the program constructs 10 windows around the cutoff, the first one including 10 treated and control observations and then adding 5 observations to each group in subsequent windows.{p_end}
@@ -106,7 +106,7 @@ Default is {cmd:kernel(uniform)}.
 {p 4 8}{cmd:{opt null:tau}(}{it:#}{cmd:)} sets the value of the treatment effect under the null hypothesis.
 Default is {cmd:nulltau(0)}.{p_end}
 
-{p 4 8}{cmd:prob(}{it:varname}{cmd:)} specifies the name of the variable containing individual probabilities of treatment in a Bernoulli trial when the selection factor gamma is zero.
+{p 4 8}{cmd:prob(}{it:varname}{cmd:)} specifies a constant probability or a variable containing individual probabilities of treatment in a Bernoulli trial when the selection factor gamma is zero.
 Default is the proportion of treated units in each window (assumed equal for all units).{p_end}
 
 {p 4 8}{cmd:{opt fm:pval}} calculates the p-value under fixed margins randomization, in addition to the p-value under Bernoulli trials.{p_end}

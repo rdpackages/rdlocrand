@@ -22,7 +22,8 @@ rdsensitivity(
   seed = 666,
   nodraw = FALSE,
   quietly = FALSE,
-  vce = "HC3"
+  vce = "HC3",
+  bernoulli = NULL
 )
 }
 \arguments{
@@ -32,11 +33,11 @@ rdsensitivity(
 
 \item{cutoff}{the RD cutoff (default is 0).}
 
-\item{wlist}{the list of windows to the right of the cutoff. By default the program constructs 10 windows around the cutoff with 5 observations each.}
+\item{wlist}{the list of windows to the right of the cutoff. By default the first window has at least 10 observations per side. Each step adds at least 5 per side, for up to 10 windows.}
 
 \item{wlist_left}{the list of windows to the left of the cutoff. If not specified, the windows are constructed symmetrically around the cutoff based on the values in wlist.}
 
-\item{tlist}{the list of treatment-effect values under the null to be evaluated. By default the program uses ten evenly spaced points within the asymptotic confidence interval for a constant treatment effect in the smallest window to be used.}
+\item{tlist}{treatment effects under the null. By default, 11 unrounded values span the first window's OLS or two-stage least squares estimate plus or minus the conventional standard error times the larger of 1.96 and the requested normal critical value. Supply a wider grid if an endpoint is accepted.}
 
 \item{statistic}{the randomization test statistic to be used. Allowed options are \code{diffmeans} (difference in means statistic), \code{ksmirnov} (Kolmogorov-Smirnov statistic), and \code{ranksum} (Wilcoxon-Mann-Whitney standardized statistic). Default option is \code{diffmeans}. The statistic \code{ttest} is equivalent to \code{diffmeans} and included for backward compatibility.}
 
@@ -61,6 +62,8 @@ rdsensitivity(
 \item{quietly}{suppresses the output table.}
 
 \item{vce}{heteroskedasticity-consistent variance estimator for \code{p > 0}: \code{HC1}, \code{HC2}, or \code{HC3} (default). Ignored when \code{p = 0}.}
+
+\item{bernoulli}{individual assignment probabilities for Bernoulli randomization. By default the number treated is fixed.}
 }
 \value{
 A list containing:

@@ -1,12 +1,22 @@
-*! version 3.0.1 2026-12-24
+*! version 3.1.0 2026-12-29
 *! Internal randomization p-values and interference quantiles
 program define rdlocrand_randp, rclass
     version 13
     // draws is a Mata matrix, observed is a Stata row vector.
-    syntax , draws(name) observed(name) [INTERFci(real 0)]
+    syntax [using/], observed(name) [draws(name) INTERFci(real 0)]
+    // permute stores its simulated statistics in column order.
+    if "`using'"!="" {
+        preserve
+        quietly use "`using'", clear
+        tempname draws
+        mata: `draws' = st_data(., 1..cols(st_matrix("`observed'")))
+        restore
+    }
     tempname pv quantiles
     mata: rdlocrand_draw_summary(`draws', st_matrix("`observed'"), `interfci', "`pv'", "`quantiles'")
+    if "`using'"!="" mata: mata drop `draws'
     return matrix p = `pv'
+
     if `interfci'>0 return matrix quantiles = `quantiles'
 end
 

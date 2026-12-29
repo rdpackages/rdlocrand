@@ -1,6 +1,6 @@
 ###############################################################################
 # rdwinselect: window selection for randomization inference in RD
-# !version 3.0.1 24-Dec-2026
+# !version 3.1.0 29-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -34,7 +34,7 @@
 #' @param X the matrix of covariates to be used in the balance tests. The matrix is optional, but the recommended window is only provided when at least one covariate is specified. This should be a matrix of size n x k where n is the total sample size and k is the number of covariates.
 #' @param cutoff the RD cutoff (default is 0).
 #' @param obsmin the minimum number of observations above and below the cutoff in the smallest window. Default is 10.
-#' @param wmin the smallest window to be used.
+#' @param wmin a symmetric half-width or the two initial limits in original score units. The recommendation stops before the first failed or undefined balance test.
 #' @param wobs the number of observations to be added on each side of the cutoff at each step. Default is 5.
 #' @param wasymmetric allows for asymmetric windows around the cutoff when \code{wobs} is specified.
 #' @param wmasspoints specifies that the running variable is discrete and each masspoint should be used as a window.
@@ -124,6 +124,12 @@ rdwinselect <- function(R, X,
   finish_inference <- rdlocrand_inference_scope()
   on.exit(finish_inference(), add = TRUE)
 
+  for (value in c(nwindows,obsmin,wobs,obsstep,reps)){
+    if (!is.finite(value) || value<1 || value!=floor(value)) stop('Counts must be positive integers')
+  }
+  if (!is.null(wstep) && (!is.finite(wstep) || wstep<=0)) stop('wstep must be positive')
+  if (!is.finite(level) || level<0 || level>1) stop('level must be in [0,1]')
+  if (!missing(X) && NROW(X)!=length(R)) stop('X and R must have the same number of rows')
   if (cutoff<=min(R,na.rm=TRUE) | cutoff>=max(R,na.rm=TRUE)) stop('Cutoff must be within the range of the running variable')
   if (p<0) stop('p must be a positive integer')
   inference <- rdlocrand_inference(p, statistic, vce, context = "rdwinselect")
@@ -193,29 +199,13 @@ rdwinselect <- function(R, X,
   n <- length(Rc)
   n1 <- sum(D)
   n0 <- n - n1
-  dups <- merge(Rc,table(Rc),by=1)
-  dups <- dups[,2]
+  if (!n0 || !n1) stop('Need observations on each side of the cutoff')
+  groups <- rle(Rc)$lengths
+  dups <- rep(groups,groups)
+  if (!quietly && max(dups)>1)
+    cat('Mass points detected in running variable. Consider wmasspoints.\n')
 
-  if (max(dups)>1){
-    cat('Mass points detected in running variable')
-    cat('\n')
-    cat('You may use wmasspoints option for constructing windows at each mass point')
-    cat('\n')
-    mp_left <- unique(Rc[D==0])
-    mp_right <- unique(Rc[D==1])
-    if (wmasspoints==TRUE){
-      nmax <- min(max(length(mp_left),length(mp_right)),nwindows)
-      wlist <- matrix(NA,nrow=2,ncol=nmax)
-    }
-  }
-
-
-  ###############################################################################
-  # Define initial window
-  ###############################################################################
-
-  ## Define initial window
-
+  # Define initial window and retain its two endpoints.
   if (is.null(wmin)){
     posl <- n0
     posr <- n0 + 1
@@ -227,52 +217,44 @@ rdwinselect <- function(R, X,
       obsmin <- 1
       wasymmetric <- TRUE
     }
-    if (!is.null(obsstep)){
-      wmin <- findwobs_sym(obsmin,1,posl,posr,Rc,dups)
-    }
+    if (obsmin>min(n0,n1)) stop('Not enough observations on each side. Reduce obsmin or specify wmin.')
     if (wasymmetric==TRUE){
       tmp <- findwobs(obsmin,1,posl,posr,Rc,dups)
       wmin_left <- tmp$wlength_left
-      posmin_left <- tmp$poslist_left
       wmin_right <- tmp$wlength_right
-      posmin_right <- tmp$poslist_right
     } else{
       wmin_right <- findwobs_sym(obsmin,1,posl,posr,Rc,dups)
       wmin_left <- -wmin_right
     }
 
   } else{
-    wcount <- length(wmin)
-    if (wcount==1){
+    if (length(wmin)==1){
       wmin_right <- wmin
       wmin_left <- -wmin
-      posmin_right <- n0 + sum(Rc<=wmin & Rc>=0)
-      posmin_left <- n0 - sum(Rc<0 & Rc>=-wmin) + 1
-    } else if(wcount==2){
-      wmin_left <- wmin[1]
-      wmin_right <- wmin[2]
-      posmin_right <- n0 + sum(Rc<=wmin_right & Rc>=0)
-      posmin_left <- n0 - sum(Rc<0 & Rc>=wmin_left) + 1
-    } else{
-      stop('wmin option incorrectly specified')
-    }
+    } else if (length(wmin)==2){
+      wmin_left <- wmin[1]-cutoff
+      wmin_right <- wmin[2]-cutoff
+      wasymmetric <- TRUE
+    } else stop('wmin option incorrectly specified')
+    if (any(!is.finite(wmin)) || wmin_left>=0 || wmin_right<0)
+      stop('Initial window must straddle the cutoff')
   }
-
 
   ###############################################################################
   # Define window list
   ###############################################################################
 
   if (!is.null(obsstep)){
-    warning('obsstep included for bacwkard compatibility only. \n The use of wstep and wobs is recommended.')
+    warning('obsstep included for backward compatibility only. \n The use of wstep and wobs is recommended.')
+    if (is.null(obsmin)) obsmin <- 10
     wstep <- findstep(Rc,D,obsmin,obsstep,10)
-    wlist_right <- seq(from=wmin,by=wstep,length.out=nwindows)
-    wlist_left <- NULL
-  } else if (!is.null(wstep)){
-    wmax_left <- max(wmin_left - wstep*(nwindows-1),min(Rc))
-    wmax_right <- min(wmin_right + wstep*(nwindows-1),max(Rc))
-    wlist_left <- sort(seq(from=wmax_left,to=wmin_left,by=wstep),decreasing=TRUE)
-    wlist_right <- seq(from=wmin_right,to=wmax_right,by=wstep)
+    if (!is.finite(wstep) || wstep<=0) stop('Cannot calculate an increment. Supply a positive wstep.')
+  }
+  if (!is.null(wstep)){
+    steps <- (seq_len(nwindows)-1)*wstep
+    steps <- steps[steps==0 | steps+wmin_right<=max(Rc)+1e-12]
+    wlist_left <- wmin_left-steps
+    wlist_right <- wmin_right+steps
   } else {
     if (is.null(wobs)){
       wobs <- 5
@@ -285,17 +267,18 @@ rdwinselect <- function(R, X,
     if (wasymmetric==TRUE){
       tmp <- findwobs(wobs,nwindows-1,posl,posr,Rc,dups)
       wlist_left <- c(wmin_left,tmp$wlist_left)
-      poslist_left <- c(posmin_left,tmp$poslist_left)
       wlist_right <- c(wmin_right,tmp$wlist_right)
-      poslist_right <- c(posmin_right,tmp$poslist_right)
     } else{
       wlist <- findwobs_sym(wobs,nwindows-1,posl,posr,Rc,dups)
       wlist_right <- c(wmin_right,wlist)
-      wlist_left <- c(wmin_left,wlist)
+      wlist_left <- -wlist_right
     }
   }
 
-  nmax <- min(nwindows,length(wlist_right))
+  distinct <- c(TRUE, diff(wlist_left)!=0 | diff(wlist_right)!=0)
+  wlist_left <- wlist_left[distinct]
+  wlist_right <- wlist_right[distinct]
+  nmax <- length(wlist_right)
   if (nmax<nwindows){
     cat('\n')
     warning('Not enough observations to calculate all windows. \n Consider changing wmin(), wobs() or wstep().')
@@ -404,23 +387,9 @@ rdwinselect <- function(R, X,
 
   for (j in 1:nmax){
 
-    if (wasymmetric==TRUE & is.null(wstep) & is.null(obsstep)){
-      wlower <- wlist_left[j]
-      wupper <- wlist_right[j]
-
-      position_l <- poslist_left[j]
-      position_r <- poslist_right[j]
-
-      ww <- (Rc>=Rc[position_l] & Rc<=Rc[position_r])
-
-    } else{
-      wupper <- wlist_right[j]
-      wlower <- -wupper
-      wlist_left[j] <- wlower
-
-      ww <- (Rc>=wlower & Rc<=wupper)
-
-    }
+    wlower <- wlist_left[j]
+    wupper <- wlist_right[j]
+    ww <- Rc>=wlower & Rc<=wupper
 
     if (!missing(X)){
       ww <- ww & covariate_complete
@@ -457,12 +426,16 @@ rdwinselect <- function(R, X,
 
         kweights <- rep(1,n.w)
 
+        if (kernel!='uniform'){
+          if (wupper==0) stop('A nonuniform kernel requires a positive right bandwidth')
+          bandwidth <- ifelse(Dw==1,wupper,-wlower)
+        }
         if (kernel=='triangular'){
-          kweights <- (1-abs(Rw/wupper))*(abs(Rw/wupper)<=1)
+          kweights <- (1-abs(Rw/bandwidth))*(abs(Rw/bandwidth)<=1)
           if (p == 0) kweights[kweights==0] <- .Machine$double.eps
         }
         if (kernel=='epan'){
-          kweights <- .75*(1-(Rw/wupper)^2)*(abs(Rw/wupper)<=1)
+          kweights <- .75*(1-(Rw/bandwidth)^2)*(abs(Rw/bandwidth)<=1)
           if (p == 0) kweights[kweights==0] <- .Machine$double.eps
         }
 
@@ -530,19 +503,11 @@ rdwinselect <- function(R, X,
           }
 
           table_rdw[j,1] <- min(p.value)
-          tmp <- which.min(p.value)
+          tmp <- if (all(is.finite(p.value))) which.min(p.value) else NA_integer_
           table_rdw[j,2] <- tmp
-
-          if (!is.null(colnames(X)[tmp])){
-            if (colnames(X)[tmp]!='') {
-              varname <- substring(colnames(X)[tmp],1,15)
-            }
-            else{
-              varname <- tmp
-            }
-          } else {
-            varname <- tmp
-          }
+          varname <- tmp
+          if (!is.na(tmp) && !is.null(colnames(X)) && nzchar(colnames(X)[tmp]))
+            varname <- substring(colnames(X)[tmp],1,15)
         }
 
       } else {
@@ -577,24 +542,17 @@ rdwinselect <- function(R, X,
   if (!missing(X)){
     Pvals <- table_rdw[,1]
 
-    if (!is.na(Pvals[1]) & Pvals[1]<level){
-      cat('\n')
-      cat('Smallest window does not pass covariate test.')
-      cat('\n')
-      cat('Decrease smallest window or reduce level.')
-      tmp <- -1
-      rec_length <- NA
-      rec_window <- NA
-    } else if (all(Pvals>=level)){
-      tmp <- length(Pvals)
-      rec_window <- c(cutoff+table_rdw[tmp,6],cutoff+table_rdw[tmp,7])
-    } else{
-      tmp <- min(which(Pvals<level))
-      tmp <- tmp - 1
-      rec_window <- c(cutoff+table_rdw[tmp,6],cutoff+table_rdw[tmp,7])
+    failed <- which(!is.finite(Pvals) | Pvals<level)
+    tmp <- if (length(failed)) failed[1]-1 else length(Pvals)
+    if (tmp==0){
+      if (!quietly) cat('Smallest window does not pass the covariate test.\n')
+      rec_window <- c(NA_real_,NA_real_)
+    } else {
+      rec_window <- cutoff+table_rdw[tmp,6:7]
+      names(rec_window) <- NULL
     }
 
-    if (quietly==FALSE & tmp!=-1){
+    if (quietly==FALSE & tmp>0){
       cat('\n')
       cat(paste0('Recommended window is [',round(rec_window[1],4),';',round(rec_window[2],4),'] with ',table_rdw[tmp,4]+table_rdw[tmp,5],' observations (',
                  table_rdw[tmp,4],' below, ',table_rdw[tmp,5],' above).'))
@@ -630,7 +588,7 @@ rdwinselect <- function(R, X,
   ###############################################################################
 
   colnames(table_sumstats) <- c('Left of c','Right of c')
-  rownames(table_sumstats) <- c('Number of obs','1th percentile','5th percentile','10th percentile','20th percentile')
+  rownames(table_sumstats) <- c('Number of obs','1st percentile','5th percentile','10th percentile','20th percentile')
 
   colnames(table_rdw) <- c('p-value','Variable','Bi.test','Obs<c','Obs>=c','w_left','w_right')
 

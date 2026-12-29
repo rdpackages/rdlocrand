@@ -3,6 +3,43 @@
 All notable changes to RDLOCRAND will be recorded here. This changelog starts
 with the May 2026 modernization baseline.
 
+## [3.1.0] - 2026-12-29
+
+### Changed
+
+- `rdsensitivity` and `rdrandinf` use 11 unrounded null effects by default
+  for randomization inference. The first window's conventional OLS or IV
+  interval sets the range, with a minimum critical value of 1.96. Confidence
+  sets that reach an endpoint trigger a warning. Supply an explicit grid
+  when the default range is degenerate or the first stage vanishes.
+- Stata now counts permutations with absolute statistics at least as extreme
+  as the observed value, allowing for numerical ties at the scale of the
+  draws. Fixed-margin p-values and recommended windows can change.
+- `rdrbounds` reports the extrema of simulated two-sided p-values over
+  the Bernoulli baseline and assignments favoring either end of the
+  null-adjusted outcome ranking. The search uses each window's own sample
+  size. This can change both bounds.
+
+### Fixed
+
+- Confidence sets use both endpoints of the same window, the estimation
+  sample and the specified Bernoulli probabilities throughout inversion.
+  Fuzzy Anderson–Rubin tests support inversion and kernel weights.
+- `rdwinselect` accepts an initial pair of limits in original score units,
+  uses the corresponding bandwidth on each side, includes exact-fit windows
+  and stops recommendations before the first failed or undefined test.
+  Single-covariate Hotelling tests in R and Python preserve matrix dimensions.
+  Python aligns covariates by row position for filtered data frames.
+- `rdrbounds` honors the requested seed and handles nonzero cutoffs, scalar
+  or individual probabilities, missing observations and fuzzy treatments.
+  Automatic widths use the right window limits for up to ten windows.
+- Stata respects sample restrictions when choosing grids and inverting tests.
+  It returns the numerical grid in `r(tlist)` and flags accepted endpoints
+  in `r(ci_boundary)`.
+
+Thanks to @tomo3141592653 for identifying the grid issue and contributing
+the R and Python fix and regression tests in [PR #17](https://github.com/rdpackages/rdlocrand/pull/17).
+
 ## [3.0.1] - 2026-12-24
 
 ### Fixed

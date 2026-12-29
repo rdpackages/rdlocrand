@@ -9,7 +9,7 @@ import statsmodels.api as sm
 from numpy.testing import assert_allclose
 from scipy.stats import ks_2samp, mannwhitneyu, norm, ttest_ind
 
-from rdlocrand import rdrandinf, rdwinselect
+from rdlocrand import rdrandinf, rdsensitivity, rdwinselect
 from rdlocrand.rdlocrand_fun import (
     ksmirnov_statistic, rdlocrand_randomization_pvalue, rdrandinf_bernoulli_ranksum_pvalue,
 )
@@ -208,6 +208,24 @@ class NumericalRegression(unittest.TestCase):
                                 nulltau=tau, reps=29, vce="HC2")
                     expected = 2*norm.cdf(-abs((fit.params[1]-tau)/fit.bse[1]))
                     assert_allclose(out['asy.pvalue'], expected, rtol=1e-9, atol=1e-12)
+
+    def test_default_null_grid(self):
+        # The default grid follows the scale of the outcome and the confidence level.
+        r = np.arange(-100, 100) / 100
+        d = (r >= 0).astype(float)
+        y = d/2 + np.random.default_rng(12).normal(size=200)
+        for alpha in (.05, .01):
+            ref = None
+            for unit in (1, .01, .001, 1.3e-7):
+                out = quiet(rdsensitivity, y*unit, r, wlist=[1], ci=[-1, 1], ci_alpha=alpha,
+                            reps=200, nodraw=True)
+                fit = sm.OLS(y*unit, sm.add_constant(d)).fit()
+                half = max(1.96, norm.ppf(1-alpha/2))*fit.bse[1]
+                expected = fit.params[1]+np.linspace(-1, 1, 11)*half
+                assert_allclose(out['tlist']/unit, expected/unit, atol=1e-12)
+                ci = np.asarray(out['ci'], dtype=float)/unit
+                ref = ci if ref is None else ref
+                assert_allclose(ci, ref, atol=1e-12)
 
     def test_rng_preservation(self):
         r = np.linspace(-1, 1, 80)
