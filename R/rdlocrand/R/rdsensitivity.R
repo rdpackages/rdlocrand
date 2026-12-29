@@ -170,22 +170,28 @@ rdsensitivity <- function(Y,R,
   if (missing(tlist)){
     D <- as.numeric(Rc >= 0)
     wfirst <- max(wlist[1],abs(wlist_left[1]))
+    zcrit <- max(1.96,stats::qnorm(1-ci_alpha/2))
     if (is.null(fuzzy)){
       Yaux <- Y[abs(Rc)<=wfirst]
       Daux <- D[abs(Rc)<=wfirst]
       aux <- lm(Yaux ~ Daux)
-      ci.ub <- round(aux$coefficients['Daux']+1.96*sqrt(vcov(aux)['Daux','Daux']),2)
-      ci.lb <- round(aux$coefficients['Daux']-1.96*sqrt(vcov(aux)['Daux','Daux']),2)
+      ci.ub <- aux$coefficients['Daux']+zcrit*sqrt(vcov(aux)['Daux','Daux'])
+      ci.lb <- aux$coefficients['Daux']-zcrit*sqrt(vcov(aux)['Daux','Daux'])
     } else {
       Yaux <- Y[abs(Rc)<=wfirst]
       Daux <- D[abs(Rc)<=wfirst]
       Taux <- fuzzy[abs(Rc)<=wfirst]
       aux <- AER::ivreg(Yaux ~ Taux,~Daux)
-      ci.ub <- round(aux$coefficients[2]+1.96*sqrt(vcov(aux)[2,2]),2)
-      ci.lb <- round(aux$coefficients[2]-1.96*sqrt(vcov(aux)[2,2]),2)
+      ci.ub <- aux$coefficients[2]+zcrit*sqrt(vcov(aux)[2,2])
+      ci.lb <- aux$coefficients[2]-zcrit*sqrt(vcov(aux)[2,2])
     }
 
-    wstep <- round((ci.ub-ci.lb)/10,2)
+    # Two decimals are too few when the interval is narrower than 0.1.
+    digits <- 2
+    if (ci.ub>ci.lb) digits <- max(2,1-floor(log10(ci.ub-ci.lb)))
+    ci.ub <- round(ci.ub,digits)
+    ci.lb <- round(ci.lb,digits)
+    wstep <- round((ci.ub-ci.lb)/10,digits)
     tlist <- seq(ci.lb,ci.ub,by=wstep)
   }
 

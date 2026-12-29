@@ -5,6 +5,7 @@ import numpy as np
 from rdlocrand.rdlocrand_fun import rdlocrand_inference
 import statsmodels.api as sm
 from linearmodels import IV2SLS
+from scipy.stats import norm
 from rdlocrand.rdwinselect import rdwinselect
 from rdlocrand.rdrandinf import rdrandinf
 from rdlocrand.rdlocrand_fun import find_CI, rdlocrand_preserve_rng
@@ -217,13 +218,14 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
     if tlist is None:
         D = (Rc >= 0).astype(int)
         wfirst = max(wlist[0], abs(wlist_left[0]))
+        zcrit = max(1.96, norm.ppf(1 - ci_alpha / 2))
         if fuzzy is None:
             Yaux = Y[np.abs(Rc) <= wfirst]
             Daux = D[np.abs(Rc) <= wfirst]
             model = sm.OLS(Yaux, sm.add_constant(Daux))
             results = model.fit()
-            ci_lb = round(results.params[1] - 1.96 * np.sqrt(results.cov_params()[1, 1]), 2)
-            ci_ub = round(results.params[1] + 1.96 * np.sqrt(results.cov_params()[1, 1]), 2)
+            ci_lb = results.params[1] - zcrit * np.sqrt(results.cov_params()[1, 1])
+            ci_ub = results.params[1] + zcrit * np.sqrt(results.cov_params()[1, 1])
         else:
             Yaux = Y[np.abs(Rc) <= wfirst]
             Daux = D[np.abs(Rc) <= wfirst]
@@ -233,10 +235,16 @@ def rdsensitivity(Y, R, cutoff=0, wlist=None, wlist_left=None,
                             endog = Taux,
                             instruments = Daux)
             instrument_results = model.fit(cov_type = 'robust')
-            ci_lb = round(instrument_results.params.iloc[1] - 1.96 * instrument_results.std_errors.iloc[1], 2)
-            ci_ub = round(instrument_results.params.iloc[1] + 1.96 * instrument_results.std_errors.iloc[1], 2)
+            ci_lb = instrument_results.params.iloc[1] - zcrit * instrument_results.std_errors.iloc[1]
+            ci_ub = instrument_results.params.iloc[1] + zcrit * instrument_results.std_errors.iloc[1]
 
-        wstep = round((ci_ub - ci_lb) / 10, 2)
+        # Two decimals are too few when the interval is narrower than 0.1.
+        digits = 2
+        if ci_ub > ci_lb:
+            digits = max(2, 1 - int(np.floor(np.log10(ci_ub - ci_lb))))
+        ci_lb = round(ci_lb, digits)
+        ci_ub = round(ci_ub, digits)
+        wstep = round((ci_ub - ci_lb) / 10, digits)
         tlist = np.arange(ci_lb, ci_ub + wstep, wstep)
 
     ###############################################################################
