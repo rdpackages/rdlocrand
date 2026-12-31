@@ -119,6 +119,12 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
         } else{asy.power = NA}
       }
     } else {
+      # Units on the window ends have zero kernel weight. sandwich::vcovHC() does not
+      # skip them, so they are dropped before the fit.
+      positive <- kweights > 0
+      Y <- Y[positive,,drop=FALSE]
+      D <- D[positive]
+      kweights <- kweights[positive]
       stat <- numeric(ncol(Y))
       asy.pval <- numeric(ncol(Y))
       for (k in 1:ncol(Y)){

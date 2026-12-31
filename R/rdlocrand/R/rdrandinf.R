@@ -388,7 +388,9 @@ rdrandinf <- function(Y,R,
 
     if (fuzzy.stat=='wald'){
       firststagereg <- lm(Tw ~ Dw)
-      aux <- AER::ivreg(Yw ~ Tw | Dw,weights=kweights)
+      # As in rdrandinf.model(), zero-weight units must not enter the robust variance.
+      positive <- kweights > 0
+      aux <- AER::ivreg(Yw ~ Tw | Dw,weights=kweights,subset=positive)
       obs.stat <- aux$coefficients["Tw"]
       se <- sqrt(diag(sandwich::vcovHC(aux,type='HC1'))['Tw'])
       critical <- if (missing(ci)) 1.96 else stats::qnorm(1-ci[1]/2)

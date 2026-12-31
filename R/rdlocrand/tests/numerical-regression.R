@@ -120,6 +120,38 @@ for (p in c(1, 2)) for (kernel in c('uniform', 'triangular', 'epan')) {
   }
 }
 
+# Units on the window ends have zero kernel weight, so keeping or dropping them gives
+# the same large-sample inference. The explicit HC2 formula does not use sandwich.
+R <- rep(seq(-10, 10), each = 6)/10
+D <- as.numeric(R >= 0)
+set.seed(4)
+Tr <- as.numeric(runif(length(R)) < ifelse(D == 1, .8, .2))
+Y <- 1 + R + Tr + rnorm(length(R))
+inside <- abs(R) < .5
+hc2 <- function(y, w) {
+  u <- w*(y-sum(w*y)/sum(w))
+  sum(u^2/(1-w/sum(w)))/sum(w)^2
+}
+for (kernel in c('triangular', 'epan')) {
+  test <- function(keep, ...)
+    quiet(rdrandinf(Y[keep], R[keep], wl = -.5, wr = .5, kernel = kernel, reps = 20, ...))
+  w <- switch(kernel, triangular = 1-abs(R)/.5, epan = .75*(1-(R/.5)^2))
+  treated <- inside & D == 1
+  control <- inside & D == 0
+  se <- sqrt(hc2(Y[treated], w[treated]) + hc2(Y[control], w[control]))
+  estimate <- weighted.mean(Y[treated], w[treated]) - weighted.mean(Y[control], w[control])
+  all <- test(TRUE)
+  equal(all$obs.stat, estimate)
+  equal(all$asy.pvalue, 2*pnorm(-abs(estimate/se)))
+  for (statistic in c('ar', 'tsls')) {
+    all <- test(TRUE, fuzzy = list(Tr, statistic))
+    dropped <- test(inside, fuzzy = list(Tr[inside], statistic))
+    equal(all$obs.stat, dropped$obs.stat)
+    equal(all$asy.pvalue, dropped$asy.pvalue)
+    if (statistic == 'tsls') equal(as.numeric(all$ci), as.numeric(dropped$ci))
+  }
+}
+
 # Calls with fixed seeds remain reproducible and preserve the caller's RNG state.
 set.seed(902)
 before <- .Random.seed
