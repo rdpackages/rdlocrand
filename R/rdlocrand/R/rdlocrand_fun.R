@@ -1,6 +1,6 @@
 #################################################################
 # Auxiliary functions for rdlocrand
-# !version 3.1.0 29-Dec-2026
+# !version 3.1.1 31-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 #################################################################
 
@@ -119,12 +119,14 @@ rdrandinf.model <- function(Y,D,statistic,pvalue=FALSE,kweights,endogtr,delta=NU
         } else{asy.power = NA}
       }
     } else {
-      # Units on the window ends have zero kernel weight. sandwich::vcovHC() does not
-      # skip them, so they are dropped before the fit.
-      positive <- kweights > 0
-      Y <- Y[positive,,drop=FALSE]
-      D <- D[positive]
-      kweights <- kweights[positive]
+      # Keep the model rows and leverages aligned for vcovHC(). Permutation
+      # draws only need the coefficient and use the full window as before.
+      if (pvalue && any(kweights == 0)){
+        positive <- kweights > 0
+        Y <- Y[positive,,drop=FALSE]
+        D <- D[positive]
+        kweights <- kweights[positive]
+      }
       stat <- numeric(ncol(Y))
       asy.pval <- numeric(ncol(Y))
       for (k in 1:ncol(Y)){

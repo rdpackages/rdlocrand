@@ -1,3 +1,14 @@
+# rdlocrand 3.1.1
+
+* With `p = 0` and a triangular or Epanechnikov kernel, `rdrandinf()`
+  now excludes zero-weight observations at the window endpoints when
+  computing robust standard errors. This corrects large-sample p-values
+  for differences in means, Anderson–Rubin tests and 2SLS, as well as
+  2SLS confidence intervals. Randomization p-values are unchanged.
+
+Thanks to Bryce Wang (@brycewang-stanford) for reporting the issue and
+contributing the fix and regression tests.
+
 # rdlocrand 3.1.0
 
 * Confidence sets from `rdsensitivity()` and `rdrandinf()` now use an

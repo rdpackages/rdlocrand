@@ -1,6 +1,6 @@
 ###############################################################################
 # rdrandinf: randomization inference in RD window
-# !version 3.1.0 29-Dec-2026
+# !version 3.1.1 31-Dec-2026
 # Authors: Matias Cattaneo, Rocio Titiunik, Gonzalo Vazquez-Bare
 ###############################################################################
 
@@ -73,8 +73,13 @@
 #' TSLS uses structural residuals and leverage from projected second-stage regressors.
 #' Fuzzy Anderson-Rubin confidence sets require an explicit treatment-effect grid in ci.
 #' For ksmirnov, ranksum, all, or interfci, a positive p is replaced by \code{p = 0}
-#' and a warning is issued at the end. With \code{p = 0}, existing inference methods
-#' and variance defaults are retained; TSLS tests honor \code{nulltau} and the requested CI level.
+#' and a warning is issued at the end.
+#'
+#' With \code{p = 0}, the triangular and Epanechnikov kernels assign zero weight
+#' to observations at the window endpoints. Large-sample inference uses only
+#' positive weights, with HC2 for weighted mean differences and Anderson-Rubin
+#' tests and HC1 for TSLS. Randomization draws still use the full window.
+#' TSLS tests honor \code{nulltau} and the requested confidence level.
 #'
 #' @return
 #' A list containing:

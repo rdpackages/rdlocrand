@@ -143,13 +143,27 @@ for (kernel in c('triangular', 'epan')) {
   all <- test(TRUE)
   equal(all$obs.stat, estimate)
   equal(all$asy.pvalue, 2*pnorm(-abs(estimate/se)))
-  for (statistic in c('ar', 'tsls')) {
-    all <- test(TRUE, fuzzy = list(Tr, statistic))
-    dropped <- test(inside, fuzzy = list(Tr[inside], statistic))
-    equal(all$obs.stat, dropped$obs.stat)
-    equal(all$asy.pvalue, dropped$asy.pvalue)
-    if (statistic == 'tsls') equal(as.numeric(all$ci), as.numeric(dropped$ci))
-  }
+
+  # A nonzero null exercises the treatment adjustment in the AR test.
+  ar <- test(TRUE, fuzzy = list(Tr, 'ar'), nulltau = .4)
+  ar.drop <- test(inside, fuzzy = list(Tr[inside], 'ar'), nulltau = .4)
+  equal(ar$obs.stat, ar.drop$obs.stat)
+  equal(ar$asy.pvalue, ar.drop$asy.pvalue)
+
+  # Request the interval explicitly and check its endpoints against the
+  # just-identified IV variance, using only positive weights in the HC1 factor.
+  iv <- test(TRUE, fuzzy = list(Tr, 'tsls'), ci = .05)
+  iv.drop <- test(inside, fuzzy = list(Tr[inside], 'tsls'), ci = .05)
+  equal(iv$obs.stat, iv.drop$obs.stat)
+  equal(iv$asy.pvalue, iv.drop$asy.pvalue)
+  equal(iv$ci, iv.drop$ci)
+  z <- cbind(1, D[inside])
+  x <- cbind(1, Tr[inside])
+  bread <- solve(crossprod(z, w[inside]*x))
+  beta <- bread %*% crossprod(z, w[inside]*Y[inside])
+  scores <- z * (w[inside]*drop(Y[inside] - x %*% beta))
+  V <- bread %*% crossprod(scores) %*% t(bread) * nrow(z)/(nrow(z)-2)
+  equal(as.numeric(iv$ci), beta[2] + c(-1,1)*qnorm(.975)*sqrt(V[2,2]))
 }
 
 # Calls with fixed seeds remain reproducible and preserve the caller's RNG state.
