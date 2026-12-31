@@ -3,6 +3,19 @@
 All notable changes to RDLOCRAND will be recorded here. This changelog starts
 with the May 2026 modernization baseline.
 
+## [3.1.1] - 2026-12-31
+
+### Fixed
+
+- In R, `rdrandinf()` now excludes zero-weight observations from robust
+  variance calculations at `p = 0` with triangular and Epanechnikov kernels.
+  This corrects large-sample inference for differences in means,
+  Anderson–Rubin tests and 2SLS, including 2SLS confidence intervals.
+  Randomization draws still use the full window.
+
+Thanks to Bryce Wang (@brycewang-stanford) for the report, fix and
+regression tests in [PR #19](https://github.com/rdpackages/rdlocrand/pull/19).
+
 ## [3.1.0] - 2026-12-29
 
 ### Changed

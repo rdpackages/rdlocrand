@@ -120,6 +120,52 @@ for (p in c(1, 2)) for (kernel in c('uniform', 'triangular', 'epan')) {
   }
 }
 
+# Units on the window ends have zero kernel weight, so keeping or dropping them gives
+# the same large-sample inference. The explicit HC2 formula does not use sandwich.
+R <- rep(seq(-10, 10), each = 6)/10
+D <- as.numeric(R >= 0)
+set.seed(4)
+Tr <- as.numeric(runif(length(R)) < ifelse(D == 1, .8, .2))
+Y <- 1 + R + Tr + rnorm(length(R))
+inside <- abs(R) < .5
+hc2 <- function(y, w) {
+  u <- w*(y-sum(w*y)/sum(w))
+  sum(u^2/(1-w/sum(w)))/sum(w)^2
+}
+for (kernel in c('triangular', 'epan')) {
+  test <- function(keep, ...)
+    quiet(rdrandinf(Y[keep], R[keep], wl = -.5, wr = .5, kernel = kernel, reps = 20, ...))
+  w <- switch(kernel, triangular = 1-abs(R)/.5, epan = .75*(1-(R/.5)^2))
+  treated <- inside & D == 1
+  control <- inside & D == 0
+  se <- sqrt(hc2(Y[treated], w[treated]) + hc2(Y[control], w[control]))
+  estimate <- weighted.mean(Y[treated], w[treated]) - weighted.mean(Y[control], w[control])
+  all <- test(TRUE)
+  equal(all$obs.stat, estimate)
+  equal(all$asy.pvalue, 2*pnorm(-abs(estimate/se)))
+
+  # A nonzero null exercises the treatment adjustment in the AR test.
+  ar <- test(TRUE, fuzzy = list(Tr, 'ar'), nulltau = .4)
+  ar.drop <- test(inside, fuzzy = list(Tr[inside], 'ar'), nulltau = .4)
+  equal(ar$obs.stat, ar.drop$obs.stat)
+  equal(ar$asy.pvalue, ar.drop$asy.pvalue)
+
+  # Request the interval explicitly and check its endpoints against the
+  # just-identified IV variance, using only positive weights in the HC1 factor.
+  iv <- test(TRUE, fuzzy = list(Tr, 'tsls'), ci = .05)
+  iv.drop <- test(inside, fuzzy = list(Tr[inside], 'tsls'), ci = .05)
+  equal(iv$obs.stat, iv.drop$obs.stat)
+  equal(iv$asy.pvalue, iv.drop$asy.pvalue)
+  equal(iv$ci, iv.drop$ci)
+  z <- cbind(1, D[inside])
+  x <- cbind(1, Tr[inside])
+  bread <- solve(crossprod(z, w[inside]*x))
+  beta <- bread %*% crossprod(z, w[inside]*Y[inside])
+  scores <- z * (w[inside]*drop(Y[inside] - x %*% beta))
+  V <- bread %*% crossprod(scores) %*% t(bread) * nrow(z)/(nrow(z)-2)
+  equal(as.numeric(iv$ci), beta[2] + c(-1,1)*qnorm(.975)*sqrt(V[2,2]))
+}
+
 # Calls with fixed seeds remain reproducible and preserve the caller's RNG state.
 set.seed(902)
 before <- .Random.seed
